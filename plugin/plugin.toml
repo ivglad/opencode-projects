@@ -1,0 +1,22 @@
+id = "opencode-projects"
+name = "OpenCode Projects"
+version = "1.3.0"
+description = "A project navigator for OpenCode Desktop"
+contract = "1.21"
+entry = "main.js"
+capabilities = ["server-write", "workspace-write"]
+
+[[stores]]
+name = "folders"
+
+[[stores]]
+name = "assignments"
+
+[[stores]]
+name = "collapsed"
+
+[[stores]]
+name = "setup"
+
+[[stores]]
+name = "ordering"
