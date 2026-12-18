@@ -39,10 +39,10 @@ Use Conventional Commits in English:
 
 `version` in `plugin/plugin.toml` is the only version source. GitHub Releases are tag-driven:
 
-- During ordinary development keep `version` equal to the latest released tag. Do not bump it in feature, fix, docs, test, style or refactor commits.
-- Release completed user-visible work before finishing the task. A change is not done until its version is bumped, the release commit and tag are pushed to `origin`, and the GitHub Release exists.
-- Decide the next version only when preparing a release, then bump it once in the dedicated `chore(release): X.Y.Z` commit. Batch unreleased changes into that one release; never bump per change or jump several minor/major versions at once.
-- Version parts are integers and may be multi-digit after the first: `1.9.0` is followed by `1.10.0`, not `2.0.0`. Use semver: features bump minor, fixes bump patch; keep `2.0.0` for actual breaking changes.
+- Do not bump `version` during development or per commit; keep it equal to the latest released tag until a push is ready.
+- Release completed user-visible work before finishing the task. Bump `version` exactly once per push, no matter how many changes or commits are included: collect all pending changes into one `chore(release): X.Y.Z` commit. Never bump per change and never push more than one version bump in a batch.
+- A task is not done until that single version bump, the release commit, the tag and the GitHub Release are pushed to `origin`. Never push user-visible changes without their one release bump.
+- Version parts are integers and may be multi-digit after the first: `1.9.0` is followed by `1.10.0`, not `2.0.0`. Use semver for the whole batch: features bump minor, fixes bump patch; keep `2.0.0` for actual breaking changes.
 
 1. Bump `version` in `plugin/plugin.toml`, update `README.md` if user-visible behavior changed, and commit (`chore(release): X.Y.Z`).
 2. Create and push the release commit and matching tag together: `git tag vX.Y.Z && git push origin main --tags`.
