@@ -6,7 +6,7 @@ const radar = require('./radar');
 const actions = require('./actions');
 
 const rowHeight = 28;
-const pageSize = 10;
+const pageSize = 6;
 // Native Recent rows render at 47pt; leave room for at least five of them.
 const maxHeight = 520;
 const gap = 1;
@@ -615,13 +615,16 @@ module.exports = desktop.defineWindow(ctx => {
 
         function serverHeader(node) {
             const label = node.name + ' · ' + text(node.closed ? 'expand' : 'collapse');
-            const header = [ui.icon('server', { key: 'server-icon/' + node.key, size: 16, color: 'icon-weak' })];
-            header.push(ui.text(node.name, Object.assign({}, type, { key: 'server-name/' + node.key, color: 'text-muted', help: node.name })));
+            const header = [ui.icon('server', { key: 'server-icon/' + node.key, size: 16, color: 'text-faint', hoverGroupColor: 'text-strong' })];
+            header.push(ui.text(node.name, Object.assign({}, type, {
+                key: 'server-name/' + node.key, weight: 440, color: 'text-faint',
+                hoverGroupColor: 'text-strong', help: node.name,
+            })));
             if (node.closed && node.signal !== 'idle') {
                 header.push(indicator(node.signal, text(node.signal), 'server/' + node.key));
             }
             const toggle = ui.frame({ direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight,
-                pl: 8, gap: 6, role: 'button', label, onPress: bind(() => data.toggleServer(node)),
+                pl: 8, gap: 8, role: 'button', label, onPress: bind(() => data.toggleServer(node)),
             }, header);
             const labelText = text('newProject') + ' · ' + node.name;
             const controls = [toggle, ui.frame({ revealOnHover: true, pr: 4, shrink: false }, [
@@ -642,7 +645,7 @@ module.exports = desktop.defineWindow(ctx => {
             const serverNodes = servers.map(node => ui.col({ key: 'server/' + node.key, w: 'full' }, [
                 serverHeader(node),
                 node.closed ? ui.frame({ key: 'server-closed/' + node.key, w: 'full', h: 0 }) :
-                    ui.col({ key: 'server-projects/' + node.key, w: 'full', pl: 12, gap }, node.projects.map(section)),
+                    ui.col({ key: 'server-projects/' + node.key, w: 'full', pl: 0, gap }, node.projects.map(section)),
             ]));
             children.push(ui.col({ key: 'tree', scrollY: true, gap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
                 onScroll: bind(event => { scroll.tree = event.y; }) }, serverNodes));

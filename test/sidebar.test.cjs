@@ -348,7 +348,7 @@ test('unread chats use accent status and viewed failures clear', () => {
 });
 
 test('sidebar hierarchy, styles, single-line statuses, drag and server actions', async () => {
-    const chats = Array.from({ length: 11 }, (_, i) => ({
+    const chats = Array.from({ length: 13 }, (_, i) => ({
         id: 'c' + i, title: 'Topic ' + i, directory: '/test', serverId: 'wsl',
         updated: 100 - i, status: 'idle',
     }));
@@ -373,14 +373,18 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     const header = () => group().nodes[0].nodes[0].nodes[1];
     const statusWrap = i => row(i).nodes[1].nodes.find(node => node.key && node.key.startsWith('status/'));
 
-    assert.equal(rowWrappers().length, 10);
+    assert.equal(rowWrappers().length, 6);
     assert.equal(moreNode().nodes[0].value, strings['nav.loadMore']);
     assert.equal(root().maxH, 520);
     assert.equal(tree().maxH, 492);
     assert.equal(serverRow().nodes[0].nodes[0].value, 'server');
+    assert.equal(serverRow().nodes[0].nodes[0].color, 'text-faint');
     assert.equal(serverRow().nodes[0].nodes[1].value, 'wsl');
-    assert.equal(serverRow().nodes[0].nodes[1].color, 'text-muted');
+    assert.equal(serverRow().nodes[0].nodes[1].color, 'text-faint');
+    assert.equal(serverRow().nodes[0].nodes[1].weight, 440);
     assert.equal(serverRow().nodes[0].nodes[1].tracking, 0);
+    assert.equal(serverRow().nodes[0].gap, 8);
+    assert.equal(srv().nodes[1].pl, 0, 'projects align with server separators');
 
     const sort = async id => { ui.setMenu(id); await root().nodes[0].nodes[1].onPress(); };
     const canDrag = node => !!(node.kind === 'dragItem' || node.cursor === 'grab' || node.onDrag || node.onPointerDown || node.nodes?.some(canDrag));
@@ -425,11 +429,14 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(group().nodes.length, 1);
     assert.equal(header().nodes.at(-1).fill, 'status-danger');
     header().onPress();
-    // Reopening resets the page to ten chats; Load more adds the rest.
-    assert.equal(rowWrappers().length, 10);
+    // Reopening resets the page to six chats; Load more adds six at a time.
+    assert.equal(rowWrappers().length, 6);
     assert.ok(moreNode());
     moreNode().onPress();
-    assert.equal(rowWrappers().length, 11);
+    assert.equal(rowWrappers().length, 12);
+    assert.ok(moreNode());
+    moreNode().onPress();
+    assert.equal(rowWrappers().length, 13);
     assert.equal(moreNode(), undefined);
 
     function drag(from, to, edge, cancel = false) {
@@ -521,7 +528,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(values.assignments[address(chats[1])], 'a');
     ui.setMenu('erase'); ui.setConfirm(true); await row(1).onContextMenu({});
     assert.equal(ui.requests[1][0], 'DELETE');
-    assert.equal(Object.keys(values.assignments).length, 10);
+    assert.equal(Object.keys(values.assignments).length, 12);
 
     ui.services.Server.RequestAsync = async (...args) => {
         ui.requests.push(args);
