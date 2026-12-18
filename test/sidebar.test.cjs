@@ -364,14 +364,17 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     const serverRow = () => srv().nodes[0];
     const groups = () => srv().nodes[1].nodes;
     const group = () => groups()[0];
-    const list = () => group().nodes[1];
-    const row = i => list().renderRow(i).nodes[0];
+    const rowWrappers = () => group().nodes.filter(node => node.key && node.key.startsWith('row/'));
+    const rowWrapper = i => rowWrappers()[i];
+    const row = i => rowWrapper(i).nodes[0];
+    const moreNode = () => group().nodes.find(node => node.key && node.key.startsWith('more/'));
     const title = i => row(i).nodes[1].nodes[0];
     const tail = i => row(i).nodes[1].nodes[1];
     const header = () => group().nodes[0].nodes[0].nodes[1];
     const statusWrap = i => row(i).nodes[1].nodes.find(node => node.key && node.key.startsWith('status/'));
 
-    assert.equal(list().h, 280);
+    assert.equal(rowWrappers().length, 10);
+    assert.equal(moreNode().nodes[0].value, strings['nav.loadMore']);
     assert.equal(root().maxH, 520);
     assert.equal(tree().maxH, 492);
     assert.equal(serverRow().nodes[0].nodes[0].value, 'server');
@@ -401,10 +404,8 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
 
     chats[1].busy = true;
     for (const [status, marker] of [['busy', 'radar'], ['waiting-question', 'status-warning'], ['waiting-permission', 'status-warning'], ['error', 'status-danger']]) {
-        const before = list().version;
         chats[1].status = status;
         ui.fireSessions();
-        assert.ok(list().version > before);
         const wrap = statusWrap(1);
         const mark = wrap.nodes[0];
         if (status === 'busy') {
@@ -424,28 +425,32 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(group().nodes.length, 1);
     assert.equal(header().nodes.at(-1).fill, 'status-danger');
     header().onPress();
+    // Reopening resets the page to ten chats; Load more adds the rest.
+    assert.equal(rowWrappers().length, 10);
+    assert.ok(moreNode());
+    moreNode().onPress();
+    assert.equal(rowWrappers().length, 11);
+    assert.equal(moreNode(), undefined);
 
     function drag(from, to, edge, cancel = false) {
         const source = row(from).nodes[0].nodes.find(node => node.onPointerDown);
         const point = { x: 12, y: (to - from) * 28 + (edge === 'before' ? 6 : 22) };
         source.onPointerDown({ button: 'left', x: 12, y: 14 });
         source.onPointerMove(point);
-        const marker = list().renderRow(to).nodes[1];
+        const marker = rowWrapper(to).nodes[1];
         assert.equal(marker.pin[edge === 'before' ? 'top' : 'bottom'], 0);
         assert.equal(marker.h, 2);
         source.onPointerUp(cancel ? { x: 12, y: -800 } : point);
-        assert.equal(list().renderRow(to).nodes.length, 1);
+        assert.equal(rowWrapper(to).nodes.length, 1);
     }
     drag(2, 0, 'before', true);
     assert.equal(title(0).value, 'Topic 0');
     drag(2, 0, 'before');
     assert.equal(title(0).value, 'Topic 2');
     drag(0, 2, 'after');
-    list().onScroll({ y: 28 });
     drag(3, 1, 'before');
     assert.equal(title(1).value, 'Topic 3');
     drag(1, 3, 'after');
-    list().onScroll({ y: 0 });
     await sort('projects/manual');
     values.folders.push({ id: 'b', name: 'Beta', serverId: 'wsl' }, { id: 'c', name: 'Gamma', serverId: 'wsl' });
     values.collapsed = { a: true, b: true, c: true };

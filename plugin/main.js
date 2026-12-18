@@ -6,7 +6,7 @@ const radar = require('./radar');
 const actions = require('./actions');
 
 const rowHeight = 28;
-const limit = 10;
+const pageSize = 10;
 // Native Recent rows render at 47pt; leave room for at least five of them.
 const maxHeight = 520;
 const gap = 1;
@@ -45,6 +45,7 @@ module.exports = desktop.defineWindow(ctx => {
     const menu = actions(ctx, data, text);
     let minimized = false;
     const scroll = Object.create(null);
+    const loaded = Object.create(null);
     let dragging = null;
     let target = null;
     let offsets = Object.create(null);
@@ -366,6 +367,18 @@ module.exports = desktop.defineWindow(ctx => {
         ]);
         if (minimized) return ui.col({ w: 'full', mb: sectionSpacing }, [heading]);
 
+        function shownCount(group) {
+            if (!group.rows.length) return 0;
+            return Math.min(group.rows.length, loaded[group.scope] || pageSize);
+        }
+
+        function groupBodyHeight(group) {
+            if (group.closed) return 0;
+            if (!group.rows.length) return rowHeight;
+            const shown = shownCount(group);
+            return (shown + (shown < group.rows.length ? 1 : 0)) * rowHeight;
+        }
+
         // Geometry of the visible tree: server header, then each open
         // server's projects. Used only for pointer drag hit testing.
         const layout = [];
@@ -374,9 +387,7 @@ module.exports = desktop.defineWindow(ctx => {
             height += rowHeight;
             if (!node.closed) {
                 node.projects.forEach((group, projectIndex) => {
-                    const count = group.closed ? 0 : Math.min(limit, group.rows.length);
-                    const body = group.closed ? 0 : group.rows.length ? count * rowHeight : rowHeight;
-                    const size = rowHeight + body;
+                    const size = rowHeight + groupBodyHeight(group);
                     layout.push({ group, serverKey: node.key, top: height, size });
                     height += size;
                     if (projectIndex < node.projects.length - 1) height += gap;
@@ -384,11 +395,6 @@ module.exports = desktop.defineWindow(ctx => {
             }
             if (serverIndex < servers.length - 1) height += gap;
         });
-
-        function offset(group) {
-            if (group.rows.length <= limit) return 0;
-            return Math.min(scroll[group.scope] || 0, (group.rows.length - limit) * rowHeight);
-        }
 
         // A seam belongs to the project below it. Both halves adjoining the
         // seam resolve to the same key, independent of visual offsets.
@@ -430,8 +436,14 @@ module.exports = desktop.defineWindow(ctx => {
                 return { id, placement: 'inside', serverKey: area.serverKey };
             }
             if (group.mode !== 'manual') return { id, placement: 'inside', serverKey: area.serverKey };
-            const pos = (local - rowHeight + offset(group)) / rowHeight;
-            const index = Math.min(Math.floor(pos), group.rows.length - 1);
+            const shown = shownCount(group);
+            const pos = (local - rowHeight) / rowHeight;
+            if (pos >= shown) {
+                return {
+                    id, anchor: group.rows[shown - 1].key, placement: 'after', serverKey: area.serverKey,
+                };
+            }
+            const index = Math.min(Math.floor(pos), shown - 1);
             const anchor = group.rows[index].key;
             if (dragging.source === 'chat:' + anchor) return null;
             return {
@@ -475,7 +487,7 @@ module.exports = desktop.defineWindow(ctx => {
                         entry.group.project.id === group.project.id);
                     if (!area) return;
                     const rowIndex = folder ? 0 : area.group.rows.indexOf(entry);
-                    const relative = folder ? 0 : rowHeight + rowIndex * rowHeight - offset(area.group);
+                    const relative = folder ? 0 : rowHeight + rowIndex * rowHeight;
                     dragging = {
                         source, folder, id: group.project.id, serverKey: group.serverKey,
                         top: area.top + relative - (scroll.tree || 0),
@@ -566,7 +578,7 @@ module.exports = desktop.defineWindow(ctx => {
             props.onContextMenu = bind(event => menu.projectMenu(event, group, servers));
             const toggle = ui.frame({ direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight, pr: 8,
                 role: 'button', label: project.name + ' · ' + text(closed ? 'expand' : 'collapse'),
-                onPress: bind(() => data.toggle(group)),
+                onPress: bind(() => { loaded[group.scope] = pageSize; data.toggle(group); }),
             }, header);
             const icon = handle(group, null, project.name, folder);
             const controls = [icon, toggle];
@@ -583,17 +595,19 @@ module.exports = desktop.defineWindow(ctx => {
                     contents.push(ui.text(text('empty'), { key: 'empty/' + groupKey(group), pl: 32, size: 12,
                         color: 'text-muted', h: rowHeight, py: 4 }));
                 }
-                if (rows.length <= limit) {
-                    for (const item of rows) contents.push(chatLine(item, group));
-                } else {
-                    const selected = rows.findIndex(item => item.active);
-                    contents.push(ui.virtualList({
-                        key: 'stream/' + groupKey(group), w: 'full', h: limit * rowHeight, shrink: false,
-                        estimatedRowHeight: rowHeight, count: rows.length, version,
-                        onScroll: bind(event => { scroll[group.scope] = event.y; }),
-                        rowKey: i => JSON.stringify(rows[i].key), renderRow: i => chatLine(rows[i], group),
-                        scrollToIndex: selected < 0 ? undefined : selected,
-                    }));
+                const shown = shownCount(group);
+                for (let i = 0; i < shown; i++) contents.push(chatLine(rows[i], group));
+                if (shown < rows.length) {
+                    const label = text('loadMore');
+                    contents.push(ui.frame(Object.assign({}, button, {
+                        key: 'more/' + groupKey(group), role: 'button', label, px: 0, pl: 32, pr: 8, gap: 6,
+                        onPress: bind(() => {
+                            loaded[group.scope] = Math.min(rows.length, (loaded[group.scope] || pageSize) + pageSize);
+                            redraw();
+                        }),
+                    }), [
+                        ui.text(label, { key: 'more-label/' + groupKey(group), size: 12, weight: 440, lineHeight: 16, color: 'text-muted' }),
+                    ]));
                 }
             }
             return ui.col({ key: 'group/' + groupKey(group), w: 'full', offset: { x: 0, y: offsets[id] || 0 } }, contents);
