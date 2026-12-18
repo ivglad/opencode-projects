@@ -41,9 +41,37 @@ module.exports = desktop.defineWindow(ctx => {
     const app = ctx.GetService('App');
     const api = ctx.GetService('Server');
     const serversService = ctx.GetService('Servers');
-    const redraw = () => signal.Fire();
+    const redraw = () => { signal.Fire(); syncOwners(); };
     const data = catalog(ctx.GetService('Store'), () => ctx.GetService('System').RandomId());
     const menu = actions(ctx, data, text);
+    const owned = new Map();
+
+    function syncOwners() {
+        if (typeof sessions.SetOwner !== 'function') return;
+        let chats;
+        try {
+            chats = sessions.List({ server: '*' }) || [];
+            if (!chats.length) chats = sessions.List() || [];
+        } catch (_) { return; }
+        const names = new Map((data.all() || []).map(project => [project.id, project.name]));
+        const next = new Map();
+        for (const chat of chats) {
+            if (!chat || !chat.id || chat.parentId) continue;
+            const projectId = data.assigned(address(chat));
+            const name = projectId !== inbox ? names.get(projectId) : null;
+            if (name) next.set(chat.id, name);
+        }
+        for (const id of [...owned.keys()]) {
+            if (next.has(id)) continue;
+            try { sessions.SetOwner(id, null); } catch (_) { return; }
+            owned.delete(id);
+        }
+        for (const [id, name] of next) {
+            if (owned.get(id) === name) continue;
+            try { sessions.SetOwner(id, { badge: name }); } catch (_) { return; }
+            owned.set(id, name);
+        }
+    }
     let minimized = false;
     const scroll = Object.create(null);
     const loaded = Object.create(null);
@@ -252,6 +280,7 @@ module.exports = desktop.defineWindow(ctx => {
     data.migrate(defaultServer);
     data.initialize(seed);
     data.watch(redraw);
+    syncOwners();
     sessions.Changed.Connect(session => {
         redraw();
         let ended = false;
@@ -828,6 +857,42 @@ module.exports = desktop.defineWindow(ctx => {
         return ui.col({ key: 'navigator', maxH: maxHeight, mb: sectionSpacing, w: 'full' }, children);
     }
 
+    function renderHeader(view, props) {
+        const bind = fn => view.Handler(fn);
+        signal.Version();
+        const sessionId = props && props.sessionId;
+        if (!sessionId) return ui.frame({ key: 'project-picker/empty', w: 0, h: 0 });
+        const info = menu.sessionProject(sessionId);
+        if (!info) return ui.frame({ key: 'project-picker/missing/' + sessionId, w: 0, h: 0 });
+        const name = info.project ? info.project.name : text('inbox');
+        const label = text('move') + ' · ' + name;
+        const compact = !!(props && props.compact);
+        const children = [ui.icon('folder', {
+            key: 'project-icon/' + sessionId, size: 14, color: 'icon-weak',
+        })];
+        if (!compact) {
+            children.push(ui.text(name, {
+                key: 'project-name/' + sessionId, size: 12, weight: 440, lineHeight: 16, color: 'text-muted',
+            }));
+        }
+        return ui.frame({
+            key: 'project-picker/' + sessionId, direction: 'row', align: 'center', h: 24, px: 6, gap: 4,
+            radius: 6, hoverGroup: true, hover: 'surface-hover', role: 'button', label, help: label,
+            shrink: false, onPress: bind(() => menu.moveChat(sessionId)),
+        }, children);
+    }
+
     ctx.AddSlot({ id: 'navigator', at: 'sidebar.section', order: 20, render });
+    ctx.AddSlot({ id: 'project-picker', at: 'session.header', order: 50, render: renderHeader });
+    ctx.AddMenuItem({
+        id: 'move-to-project', menu: 'session.row', title: text('move'), icon: 'folder', order: 10,
+        when: sessionId => menu.canMoveChat(sessionId),
+        run: sessionId => menu.moveChat(sessionId),
+    });
+    ctx.AddMenuItem({
+        id: 'remove-from-project', menu: 'session.row', title: text('detach'), order: 20,
+        when: sessionId => menu.canDetachChat(sessionId),
+        run: sessionId => menu.detachChat(sessionId),
+    });
     ctx.AddCommand({ id: 'create', title: text('create'), group: text('projects'), run: () => menu.create() });
 });

@@ -2,7 +2,7 @@ id = "opencode-projects"
 name = "OpenCode Projects"
 version = "1.5.0"
 description = "A project navigator for OpenCode Desktop"
-contract = "1.21"
+contract = "1.22"
 entry = "main.js"
 capabilities = ["server-write", "workspace-write"]
 

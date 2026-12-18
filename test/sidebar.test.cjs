@@ -62,12 +62,16 @@ function createUi(opts = {}) {
     const errors = [];
     const opened = [];
     const menus = [];
+    const owners = [];
+    const selects = [];
+    const menuItems = [];
+    const slots = {};
     let now = opts.now || 0;
-    let slot;
     let routed = opts.routed ?? null;
     let promptAnswer = opts.promptAnswer ?? '';
     let confirmAnswer = opts.confirmAnswer ?? false;
     let menuAnswer = opts.menuAnswer ?? null;
+    let selectAnswer = opts.selectAnswer ?? null;
     const timers = new Map();
     let nextTimer = 1;
     function setTimeoutStub(fn, ms = 0) {
@@ -105,11 +109,18 @@ function createUi(opts = {}) {
         },
         System: { Now: () => now, RandomId: () => 'test-id' },
         App: { ReducedMotion: () => !!opts.reduced },
-        Sessions: { List: () => chats, Routed: () => routed, Changed: sessionsChanged, RoutedChanged: routedChanged },
+        Sessions: {
+            List: () => chats, Routed: () => routed, Changed: sessionsChanged, RoutedChanged: routedChanged,
+            SetOwner: (id, spec) => owners.push([id, spec]),
+        },
         Tabs: { List: () => opts.tabs || [], Open: spec => opened.push(spec) },
         Dialog: {
             PromptAsync: async spec => typeof promptAnswer === 'function' ? promptAnswer(spec) : promptAnswer,
             ConfirmAsync: async () => confirmAnswer,
+            SelectAsync: async spec => {
+                selects.push(spec);
+                return typeof selectAnswer === 'function' ? selectAnswer(spec) : selectAnswer;
+            },
         },
         Menu: {
             OpenAsync: async spec => {
@@ -138,8 +149,9 @@ function createUi(opts = {}) {
     const ctx = {
         GetService: name => services[name],
         CreateSignal: signal,
-        AddSlot: value => { slot = value; },
+        AddSlot: value => { slots[value.id] = value; },
         AddCommand() {},
+        AddMenuItem: value => { menuItems.push(value); },
     };
     const ui = new Proxy({}, {
         get: (_, kind) => (a, b) => ['text', 'icon'].includes(kind)
@@ -152,12 +164,14 @@ function createUi(opts = {}) {
         : k === '@opencode/ui' ? ui : k === './local' ? null : require('../plugin/' + k),
         setTimeoutStub, clearTimeoutStub);
     return {
-        values, chats, services, requests, errors, opened, menus, timers,
-        render: () => slot.render({ Handler: fn => fn }),
+        values, chats, services, requests, errors, opened, menus, timers, owners, selects, menuItems, slots,
+        render: () => slots.navigator.render({ Handler: fn => fn }),
+        renderHeader: props => slots['project-picker'].render({ Handler: fn => fn }, props),
         advance, settle,
         setPrompt: value => { promptAnswer = value; },
         setConfirm: value => { confirmAnswer = value; },
         setMenu: value => { menuAnswer = value; },
+        setSelect: value => { selectAnswer = value; },
         setRouted: value => { routed = value; },
         get now() { return now; },
         set now(value) { now = value; },
@@ -726,6 +740,64 @@ test('marks refresh paints unread, clears viewed errors, and clears routed chats
     await ui.advance(200);
     await ui.settle();
     assert.ok(apiCalls > before);
+});
+
+test('plugin manifest targets contract 1.22', () => {
+    const manifest = fs.readFileSync(__dirname + '/../plugin/plugin.toml', 'utf8');
+    assert.match(manifest, /^contract = "1\.22"$/m);
+});
+
+test('native session menu, header picker and project badges stay in sync', async () => {
+    const chats = [
+        { id: 'one', title: 'One', serverId: 'wsl', directory: '/test', updated: 2, status: 'idle' },
+        { id: 'two', title: 'Two', serverId: 'wsl', directory: '/test', updated: 1, status: 'idle' },
+    ];
+    const values = {
+        folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
+        assignments: { [address(chats[0])]: 'a' },
+        collapsed: {},
+    };
+    const ui = createUi({ values, chats });
+    ui.render();
+    assert.deepEqual(ui.owners, [['one', { badge: 'Alpha' }]]);
+
+    const move = ui.menuItems.find(item => item.id === 'move-to-project');
+    const detach = ui.menuItems.find(item => item.id === 'remove-from-project');
+    assert.equal(move.menu, 'session.row');
+    assert.equal(move.title, strings['nav.move']);
+    assert.equal(move.icon, 'folder');
+    assert.equal(move.when('one'), true);
+    assert.equal(move.when('missing'), false);
+    assert.equal(detach.menu, 'session.row');
+    assert.equal(detach.title, strings['nav.detach']);
+    assert.equal(detach.when('one'), true);
+    assert.equal(detach.when('two'), false);
+
+    const header = ui.renderHeader({ sessionId: 'one' });
+    assert.equal(header.key, 'project-picker/one');
+    assert.equal(header.nodes.find(node => node.kind === 'text').value, 'Alpha');
+    const compact = ui.renderHeader({ sessionId: 'one', compact: true });
+    assert.equal(compact.nodes.some(node => node.kind === 'text'), false);
+    assert.equal(ui.renderHeader({}).w, 0);
+
+    ui.setSelect('0');
+    await move.run('two');
+    assert.equal(values.assignments[address(chats[1])], 'a');
+    assert.deepEqual(ui.owners.at(-1), ['two', { badge: 'Alpha' }]);
+
+    await detach.run('one');
+    assert.equal(values.assignments[address(chats[0])], undefined);
+    assert.deepEqual(ui.owners.at(-1), ['one', null]);
+    assert.equal(ui.renderHeader({ sessionId: 'one' }).nodes.find(node => node.kind === 'text').value,
+        strings['nav.inbox']);
+
+    ui.setSelect('2');
+    ui.setPrompt('Beta');
+    await ui.renderHeader({ sessionId: 'two' }).onPress();
+    assert.equal(ui.selects.at(-1).title, strings['nav.move'] + ' · Two');
+    assert.deepEqual(values.folders.at(-1), { id: 'test-id', name: 'Beta', serverId: 'wsl' });
+    assert.equal(values.assignments[address(chats[1])], 'test-id');
+    assert.deepEqual(ui.owners.at(-1), ['two', { badge: 'Beta' }]);
 });
 
 test('multiple loaders share one phase with unique keys and keep ticking', () => {

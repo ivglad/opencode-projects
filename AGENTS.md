@@ -1,6 +1,6 @@
 # Agent rules
 
-OpenCode Desktop sidebar plugin (contract 1.21) in plain CommonJS. There are no npm dependencies; host services come through `@opencode/plugin` and `@opencode/ui`.
+OpenCode Desktop sidebar plugin (contract 1.22) in plain CommonJS. There are no npm dependencies; host services come through `@opencode/plugin` and `@opencode/ui`.
 
 ## Layout
 

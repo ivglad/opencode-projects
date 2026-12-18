@@ -225,6 +225,7 @@ function catalog(store, uuid) {
     }
     const all = () => projects.Get() || [];
     const links = () => membership.Get() || {};
+    const assigned = key => links()[key] || inbox;
 
     // One-time ownership migration: legacy projects had no server. A folder with
     // chats from several servers is split so every project belongs to one server.
@@ -479,13 +480,13 @@ function catalog(store, uuid) {
         }
         const scope = target.scope || (targetId === inbox ? inboxScope(chatServer) : targetId);
         if (modeFor(order, scope) !== 'manual') {
-            if ((links()[key] || inbox) !== targetId) place(key, targetId);
+            if (assigned(key) !== targetId) place(key, targetId);
             return;
         }
         remember(order, [target]);
         const list = (order.lists[scope] || []).filter(item => item !== key);
         if (anchor && !list.includes(anchor)) return;
-        const previous = links()[key] || inbox;
+        const previous = assigned(key);
         if (previous !== targetId) {
             place(key, targetId);
             const previousScope = previous === inbox ? inboxScope(chatServer) : previous;
@@ -498,6 +499,7 @@ function catalog(store, uuid) {
 
     return {
         all,
+        assigned,
         save,
         projectsFor,
         place,

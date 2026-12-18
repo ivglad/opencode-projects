@@ -28,7 +28,7 @@
   "nav.export": "Export JSON…",
   "nav.move": "Move to project",
   "nav.detach": "Remove from project",
-  "nav.archive": "Archive",
+  "nav.archive": "Hide",
   "nav.erase": "Delete chat…",
   "nav.invalid": "Missing export data",
   "nav.failure": "Action failed",

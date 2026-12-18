@@ -5,7 +5,7 @@ module.exports = function actions(ctx, data, text) {
     const menus = ctx.GetService('Menu');
     const api = ctx.GetService('Server');
     const toast = ctx.GetService('Toast');
-    const option = (id, title) => ({ id, title });
+    const option = (id, title, icon) => (icon ? { id, title, icon } : { id, title });
     const divider = { kind: 'separator' };
     const choose = (event, label, items) => menus.OpenAsync({ label, x: event.x, y: event.y, items });
 
@@ -81,6 +81,70 @@ module.exports = function actions(ctx, data, text) {
         } catch (_) {
             return normalize(key);
         }
+    }
+
+    function findChat(sessionId) {
+        if (!sessionId) return null;
+        let sessions;
+        try { sessions = ctx.GetService('Sessions'); } catch (_) { return null; }
+        if (!sessions) return null;
+        const match = list => (list || []).find(chat => chat && chat.id === sessionId && !chat.parentId) || null;
+        try {
+            if (typeof sessions.List === 'function') {
+                const all = match(sessions.List({ server: '*' }));
+                if (all) return all;
+                const current = match(sessions.List());
+                if (current) return current;
+            }
+            if (typeof sessions.Get === 'function') return match([sessions.Get(sessionId)]);
+        } catch (_) { /* Optional session lookup. */ }
+        return null;
+    }
+
+    function canMoveChat(sessionId) {
+        return !!findChat(sessionId) && typeof dialogs.SelectAsync === 'function';
+    }
+
+    function canDetachChat(sessionId) {
+        const chat = findChat(sessionId);
+        return !!chat && data.assigned(address(chat)) !== inbox;
+    }
+
+    function sessionProject(sessionId) {
+        const chat = findChat(sessionId);
+        if (!chat) return null;
+        const projectId = data.assigned(address(chat));
+        if (projectId === inbox) return { chat, project: null };
+        return { chat, project: data.all().find(project => project.id === projectId) || null };
+    }
+
+    async function moveChat(sessionId) {
+        const chat = findChat(sessionId);
+        if (!chat || typeof dialogs.SelectAsync !== 'function') return;
+        const server = host(chat);
+        const choices = data.projectsFor(server).map(project => ({ id: project.id, label: project.name }));
+        choices.push({ id: inbox, label: text('inbox') });
+        choices.push({ id: 'new', label: text('create') + '…' });
+        const picked = await dialogs.SelectAsync({
+            title: text('move') + ' · ' + (chat.title || text('untitled')),
+            options: choices.map((choice, index) => ({ value: String(index), label: choice.label })),
+        });
+        if (picked == null) return;
+        const choice = choices[Number(picked)] || choices.find(item => item.id === picked);
+        if (!choice) return;
+        if (choice.id === 'new') {
+            const created = await edit(null, server);
+            if (!created) return;
+            data.place(address(chat), created);
+            return;
+        }
+        data.place(address(chat), choice.id);
+    }
+
+    async function detachChat(sessionId) {
+        const chat = findChat(sessionId);
+        if (!chat) return;
+        data.place(address(chat), inbox);
     }
 
     async function locationFor(group) {
@@ -173,10 +237,10 @@ module.exports = function actions(ctx, data, text) {
         const server = host(row.chat);
         const parent = group.project.id;
         const destinations = data.projectsFor(server)
-            .map(project => ({ id: 'to/' + project.id, title: project.name, checked: project.id === parent }));
-        destinations.push(divider, option('add', text('create')));
+            .map(project => ({ id: 'to/' + project.id, title: project.name, icon: 'folder', checked: project.id === parent }));
+        destinations.push(divider, option('add', text('create'), 'plus'));
         const items = [option('open', text('open')), option('title', text('rename')), option('export', text('export')),
-            divider, { id: 'move', title: text('move'), children: destinations }];
+            divider, { id: 'move', title: text('move'), icon: 'folder', children: destinations }];
         if (parent !== inbox) items.push(option('detach', text('detach')));
         items.push(divider, option('archive', text('archive')), { id: 'erase', title: text('erase'), danger: true });
         const id = await choose(event, row.chat.title || text('untitled'), items);
@@ -200,8 +264,13 @@ module.exports = function actions(ctx, data, text) {
     }
     return {
         visit,
+        canMoveChat,
+        canDetachChat,
+        sessionProject,
         create: guard(create),
         newChat: guard(newChat),
+        moveChat: guard(moveChat),
+        detachChat: guard(detachChat),
         projectMenu: guard(projectMenu),
         chatMenu: guard(chatMenu),
     };
