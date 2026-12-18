@@ -310,6 +310,16 @@ test('per-folder sorting, project drag rules, server scoping and hidden empty in
     assert.equal(modeFor(again.settings(), 'a'), 'manual');
     assert.equal(modeFor(again.settings(), 'b'), 'manual');
     assert.equal(reloaded.find(server => server.key === 'wsl').closed, true);
+
+    // Servers sort by recent activity or persist a manual drag order.
+    db.sort('servers', 'updated', tree());
+    assert.equal(db.settings().servers, 'updated');
+    assert.deepEqual(tree().map(server => server.key), ['wsl', 'local']);
+    db.sort('servers', 'manual', tree());
+    assert.deepEqual(db.settings().serverOrder, ['wsl', 'local']);
+    db.moveServer(['wsl', 'local'], 'local', 'wsl', 'before');
+    assert.deepEqual(db.settings().serverOrder, ['local', 'wsl']);
+    assert.deepEqual(tree().map(server => server.key), ['local', 'wsl']);
 });
 
 test('unread chats use accent status and viewed failures clear', () => {
@@ -379,14 +389,34 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(tree().maxH, 492);
     assert.equal(serverRow().nodes[0].nodes[0].value, 'server');
     assert.equal(serverRow().nodes[0].nodes[0].color, 'text-faint');
-    assert.equal(serverRow().nodes[0].nodes[1].value, 'wsl');
-    assert.equal(serverRow().nodes[0].nodes[1].color, 'text-faint');
-    assert.equal(serverRow().nodes[0].nodes[1].weight, 440);
-    assert.equal(serverRow().nodes[0].nodes[1].tracking, 0);
-    assert.equal(serverRow().nodes[0].gap, 8);
+    assert.equal(serverRow().nodes[1].nodes[0].value, 'wsl');
+    assert.equal(serverRow().nodes[1].nodes[0].color, 'text-faint');
+    assert.equal(serverRow().nodes[1].nodes[0].weight, 440);
+    assert.equal(serverRow().nodes[1].nodes[0].tracking, 0);
+    assert.equal(serverRow().nodes[1].gap, 8);
     assert.equal(srv().nodes[1].pl, 0, 'projects align with server separators');
+    assert.equal(root().nodes[0].nodes[1].icon, 'sliders');
+    assert.equal(tree().gap, 10, 'servers use the native section spacing');
 
     const sort = async id => { ui.setMenu(id); await root().nodes[0].nodes[1].onPress(); };
+    // Localized submenu rows expose the current value for each sortable level.
+    ui.setMenu(null);
+    await root().nodes[0].nodes[1].onPress();
+    const settingsMenu = ui.menus.at(-1);
+    assert.deepEqual(settingsMenu.items.map(item => [item.title, item.detail]), [
+        [strings['nav.sortServers'], strings['nav.sort.manual']],
+        [strings['nav.sortProjects'], strings['nav.sort.manual']],
+        [strings['nav.sortChats'], strings['nav.sort.updated']],
+    ]);
+    assert.deepEqual(settingsMenu.items[0].children.map(item => [item.title, item.checked]), [
+        [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
+    ]);
+    ui.setMenu('servers/updated');
+    await root().nodes[0].nodes[1].onPress();
+    assert.equal(values.ordering.servers, 'updated');
+    ui.setMenu('servers/manual');
+    await root().nodes[0].nodes[1].onPress();
+    assert.equal(values.ordering.servers, 'manual');
     const canDrag = node => !!(node.kind === 'dragItem' || node.cursor === 'grab' || node.onDrag || node.onPointerDown || node.nodes?.some(canDrag));
     assert.equal(canDrag(row(0)), false, 'updated chats must have no drag handle');
     await sort('projects/updated');
@@ -549,13 +579,13 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
 
     // The first project's own plus button creates a project directly in its server.
     ui.setPrompt('Created');
-    const serverPlus = serverRow().nodes[1].nodes[0];
+    const serverPlus = serverRow().nodes[2].nodes[0];
     await serverPlus.onPress();
     assert.deepEqual(values.folders.at(-1), { id: 'test-id', name: 'Created', serverId: 'wsl' });
     // Server header folds its projects without collapsing the whole panel.
-    serverRow().nodes[0].onPress();
+    serverRow().nodes[1].onPress();
     assert.equal(srv().nodes[1].key, 'server-closed/wsl');
-    serverNode(ui, 'wsl').nodes[0].nodes[0].onPress();
+    serverNode(ui, 'wsl').nodes[0].nodes[1].onPress();
     assert.ok(projectsOf(ui, 'wsl').length >= 1);
 
     root().nodes[0].nodes[0].onPress();
@@ -586,8 +616,9 @@ test('rows show servers at the top, age on idle chats, and hide time during stat
     const rendered = ui.render();
     const servers = rendered.nodes[1].nodes;
     assert.deepEqual(servers.map(node => node.key), ['server/wsl', 'server/local']);
-    assert.equal(servers[0].nodes[0].nodes[0].nodes[1].value, 'Ubuntu-24.04');
-    assert.equal(servers[1].nodes[0].nodes[0].nodes[1].value, 'This PC');
+    assert.equal(servers[0].nodes[0].nodes[1].nodes[0].value, 'Ubuntu-24.04');
+    assert.equal(servers[1].nodes[0].nodes[1].nodes[0].value, 'This PC');
+    assert.equal(rendered.nodes[1].gap, 10);
     const localRows = servers[1].nodes[1].nodes[0].nodes.slice(1).map(wrapper => wrapper.nodes[0]);
     const rows = Object.fromEntries(localRows.map(outer => [
         outer.nodes[1].nodes[0].value, outer,
@@ -611,6 +642,17 @@ test('rows show servers at the top, age on idle chats, and hide time during stat
     await rows['Local task'].onContextMenu({ x: 5, y: 5 });
     move = ui.menus.at(-1).items.find(item => item.id === 'move');
     assert.deepEqual(move.children.filter(item => item.id && item.id.startsWith('to/')).map(item => item.id), ['to/local']);
+
+    // Drag the local server icon above the WSL server.
+    const localHandle = serverNode(ui, 'local').nodes[0].nodes[0].nodes.find(node => node.onPointerDown);
+    assert.ok(localHandle);
+    localHandle.onPointerDown({ button: 'left', x: 12, y: 14 });
+    localHandle.onPointerMove({ x: 12, y: -70 });
+    const insertion = serverNode(ui, 'wsl').nodes.find(node => node.key === 'server-insert/wsl');
+    assert.equal(insertion.pin.top, 0);
+    localHandle.onPointerUp({ x: 12, y: -70 });
+    assert.deepEqual(values.ordering.serverOrder, ['local', 'wsl']);
+    assert.deepEqual(ui.render().nodes[1].nodes.map(node => node.key), ['server/local', 'server/wsl']);
 });
 
 test('marks refresh paints unread, clears viewed errors, and clears routed chats', async () => {

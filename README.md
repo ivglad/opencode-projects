@@ -6,11 +6,12 @@ Sidebar plugin for OpenCode Desktop (contract 1.21). Projects live inside server
 
 ## Benefits
 
-- Servers at the top level as dim section dividers, each with its own projects and their chats; projects align with the server headings instead of being indented under them.
+- Servers at the top level as dim section dividers with the same breathing gap as Recent and Automations, each with its own projects and chats; projects align with the server headings. In manual server mode, drag a server icon to reorder servers.
 - Create a project directly in a server with the plus button on that server's header. A project belongs to one server and can contain only that server's chats.
 - Existing projects keep their chats. Legacy folders without an owner are assigned automatically, and mixed folders are split per server without losing assignments.
-- All projects inside a server can be ordered manually by dragging a project's folder icon or by recently updated.
-- Each project has its own chat sorting mode (manual or recently updated), opened from the project's context menu.
+- The sliders button in the Projects header opens a native-style, localized settings menu: "Server sorting", "Project sorting" and "Chat sorting" each show their current value and open a submenu with Manual / Recent.
+- All projects inside a server can be ordered manually by dragging a project's folder icon or by recent activity.
+- Each project has its own chat sorting mode (manual or recent), opened from the project's context menu.
 - A project expands to six chats at a time; the "Load more" row at the bottom reveals the next six, and reopening the project starts at six again.
 - Single-line chat rows with the native-like title colors; the right side shows the last-update age (`now`, `5m`, `2h`, `3d`) only when the chat has no status or loader. A status dot or loader replaces the age while active.
 - Status at a glance: permission requests and questions share an attention dot, errors use a red dot that clears once the chat has been viewed, unread replies use a blue dot, and collapsed servers/projects show their most important status.
@@ -28,9 +29,9 @@ Click a server or project name to collapse or expand it. The plus button on a se
 
 ## Moving chats and projects
 
-In manual projects mode, drag a project's folder icon to reorder it inside its server; neighboring projects part at the insertion point. In manual chats mode for a project, drag a chat by the hover grip handle; a thin neutral line marks the insertion point. Drop a chat on a project header to make it first, or onto another project of the same server. Cross-server moves are rejected; use the chat context menu to move a chat only between projects of its own server.
+In manual servers mode, drag a server's icon to reorder servers; a neutral line marks the insertion edge. In manual projects mode, drag a project's folder icon to reorder it inside its server; neighboring projects part at the insertion point. In manual chats mode for a project, drag a chat by the hover grip handle; a thin neutral line marks the insertion point. Drop a chat on a project header to make it first, or onto another project of the same server. Cross-server moves are rejected; use the chat context menu to move a chat only between projects of its own server.
 
-The overall Projects menu sets project order and the default chat order for every project. Each project's context menu opens "Chat sorting" (Manual or Recently updated). In recently updated mode drag handles are hidden and chats sort by update time; in manual mode their order is persisted.
+The sliders button in the Projects header (and right-click on the heading) opens the localized list options menu. It contains submenu rows for Server, Project and Chat sorting, each displaying the current Manual or Recent value. Each project's context menu opens "Chat sorting" for that project alone. In recent mode drag handles are hidden and items sort by recent activity or update time; in manual mode their order is persisted.
 
 ## Local setup
 
@@ -50,11 +51,12 @@ node --test test/sidebar.test.cjs
 
 ### Преимущества
 
-- Серверы на верхнем уровне как приглушённые разделители, у каждого свои проекты и чаты в них; проекты выровнены с заголовками серверов, без дополнительного отступа.
+- Серверы на верхнем уровне как приглушённые разделители с тем же отступом, что между «Недавними» и «Автоматизациями», у каждого свои проекты и чаты в них; проекты выровнены с заголовками серверов, без дополнительного отступа. В ручном режиме серверы переставляются перетаскиванием за иконку.
 - Проект создаётся сразу внутри сервера кнопкой «плюс» в его заголовке. Проект принадлежит одному серверу и может содержать только его чаты.
 - Существующие проекты сохраняют чаты. Старые папки без владельца автоматически распределяются по серверам, а смешанные папки разделяются без потери привязок.
-- Проекты внутри каждого сервера сортируются вручную перетаскиванием за иконку папки или по последнему обновлению.
-- У каждого проекта свой режим сортировки чатов (вручную или по обновлению), открывается правым кликом по проекту.
+- Кнопка с ползунками в заголовке «Проекты» открывает нативное по стилю локализованное меню настроек: «Сортировка серверов», «Сортировка проектов» и «Сортировка чатов» показывают текущее значение и открывают подменю «Вручную» / «Недавние».
+- Проекты внутри каждого сервера сортируются вручную перетаскиванием за иконку папки или по недавней активности.
+- У каждого проекта свой режим сортировки чатов (вручную или по недавним), открывается правым кликом по проекту.
 - Проект раскрывается порциями по шесть чатов; строка «Загрузить ещё» внизу открывает следующие шесть, а повторное раскрытие проекта снова начинается с шести.
 - Однострочные чаты с нативными цветами названий; справа показывается возраст изменения (`now`, `5m`, `2h`, `3d`), только когда у чата нет статуса или лоадера. Точка статуса или лоадер заменяют время.
 - Статусы видны сразу: запрос разрешения и вопрос отмечены общей точкой внимания, ошибка — красной точкой, которая сбрасывается после просмотра, непрочитанный ответ — синей точкой, свёрнутые серверы и проекты показывают самый важный статус.
@@ -72,9 +74,9 @@ node --test test/sidebar.test.cjs
 
 ### Перемещение чатов и проектов
 
-В ручном режиме проектов потяните за иконку папки, чтобы переставить проект внутри его сервера; соседние проекты плавно раздвигаются в месте вставки. В ручном режиме чатов потяните чат за ручку слева от названия; место вставки показывает тонкая нейтральная линия. Чат, отпущенный на заголовке проекта, становится первым; также его можно перетащить в другой проект того же сервера. Между серверами перенос запрещён; через контекстное меню чата доступны только проекты его сервера.
+В ручном режиме серверов потяните за иконку сервера, чтобы изменить порядок серверов; край вставки показывает нейтральная линия. В ручном режиме проектов потяните за иконку папки, чтобы переставить проект внутри его сервера; соседние проекты плавно раздвигаются в месте вставки. В ручном режиме чатов потяните чат за ручку слева от названия; место вставки показывает тонкая нейтральная линия. Чат, отпущенный на заголовке проекта, становится первым; также его можно перетащить в другой проект того же сервера. Между серверами перенос запрещён; через контекстное меню чата доступны только проекты его сервера.
 
-Общее меню «Проекты» задаёт порядок проектов и общий режим чатов для всех проектов. Правый клик по проекту открывает «Сортировку чатов» (вручную или по обновлению). В автоматическом режиме ручки скрыты, а порядок задаётся временем обновления; в ручном он сохраняется.
+Кнопка с ползунками в заголовке «Проекты» (и правый клик по заголовку) открывает локализованное меню параметров списка. В нём строки-подменю для сортировки серверов, проектов и чатов; у каждой показано текущее значение «Вручную» или «Недавние». Правый клик по проекту открывает «Сортировку чатов» только для этого проекта. В режиме «Недавние» ручки скрыты, а порядок задаётся недавней активностью или временем обновления; в ручном он сохраняется.
 
 ### Локальная настройка
 

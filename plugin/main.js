@@ -10,6 +10,7 @@ const pageSize = 6;
 // Native Recent rows render at 47pt; leave room for at least five of them.
 const maxHeight = 520;
 const gap = 1;
+const serverGap = 10;
 const sectionSpacing = 10;
 const separation = 5;
 const duration = 160;
@@ -342,12 +343,22 @@ module.exports = desktop.defineWindow(ctx => {
         }
 
         async function sorting(event) {
-            const choices = kind => ['manual', 'updated'].map(mode => ({
-                id: kind + '/' + mode, title: text(kind + '.' + mode), checked: order[kind] === mode,
+            const choices = (kind, current) => ['manual', 'updated'].map(mode => ({
+                id: kind + '/' + mode, title: text('sort.' + mode), checked: current === mode,
+            }));
+            const sortRows = [
+                ['servers', 'sortServers'],
+                ['projects', 'sortProjects'],
+                ['chats', 'sortChats'],
+            ].map(([kind, label]) => ({
+                id: kind,
+                title: text(label),
+                detail: text('sort.' + order[kind]),
+                children: choices(kind, order[kind]),
             }));
             const position = event && event.x != null ? { x: event.x, y: event.y } : { anchorKey: 'sorting' };
             const picked = await ctx.GetService('Menu').OpenAsync(Object.assign(position, {
-                label: text('sort'), items: choices('projects').concat([{ kind: 'separator' }], choices('chats')),
+                label: text('sort'), items: sortRows,
             }));
             if (picked) {
                 const parts = picked.split('/');
@@ -360,7 +371,7 @@ module.exports = desktop.defineWindow(ctx => {
                 onContextMenu: bind(sorting), onPress: bind(() => { minimized = !minimized; redraw(); }) }, [
                 ui.text(title, { size: 13, weight: 530, lineHeight: 16, color: 'text-muted' }),
             ]),
-            ui.iconButton({ key: 'sorting', icon: 'select-chevron', variant: 'ghost', size: 'small',
+            ui.iconButton({ key: 'sorting', icon: 'sliders', variant: 'ghost', size: 'small',
                 label: text('sort'), help: text('sort'), onPress: bind(() => sorting()) }),
             ui.iconButton({ key: 'new-project', icon: 'plus', variant: 'ghost', size: 'small', label: text('create'),
                 onPress: bind(() => { minimized = false; redraw(); menu.create(activeServerKey()); }) }),
@@ -382,8 +393,10 @@ module.exports = desktop.defineWindow(ctx => {
         // Geometry of the visible tree: server header, then each open
         // server's projects. Used only for pointer drag hit testing.
         const layout = [];
+        const serverLayout = [];
         let height = 0;
         servers.forEach((node, serverIndex) => {
+            const top = height;
             height += rowHeight;
             if (!node.closed) {
                 node.projects.forEach((group, projectIndex) => {
@@ -393,8 +406,25 @@ module.exports = desktop.defineWindow(ctx => {
                     if (projectIndex < node.projects.length - 1) height += gap;
                 });
             }
-            if (serverIndex < servers.length - 1) height += gap;
+            serverLayout.push({ key: node.key, top, size: height - top });
+            if (serverIndex < servers.length - 1) height += serverGap;
         });
+
+        function locateServer(y) {
+            if (!dragging || !dragging.server || !servers.length) return null;
+            if (y < (scroll.tree || 0) || y >= (scroll.tree || 0) + maxHeight - rowHeight) return null;
+            const origin = servers.findIndex(node => node.key === dragging.id);
+            if (origin < 0) return null;
+            const len = serverLayout.length;
+            let at = serverLayout.findIndex(entry => y < entry.top + entry.size / 2);
+            if (at < 0) {
+                if (origin === len - 1) return null;
+                return { server: true, serverKey: serverLayout[len - 1].key, placement: 'after' };
+            }
+            const adjusted = at > origin ? at - 1 : at;
+            if (adjusted === origin) return null;
+            return { server: true, serverKey: serverLayout[at].key, placement: 'before' };
+        }
 
         // A seam belongs to the project below it. Both halves adjoining the
         // seam resolve to the same key, independent of visual offsets.
@@ -511,6 +541,47 @@ module.exports = desktop.defineWindow(ctx => {
             return ui.frame({ key, w: 24, h: rowHeight, center: true, cursor: 'grab', help: text('drag') }, [content, pointer]);
         }
 
+        function serverHandle(node, content) {
+            if (order.servers !== 'manual') {
+                return ui.frame({ w: 24, h: rowHeight, center: true }, [content]);
+            }
+            const source = 'server:' + node.key;
+            function move(event) {
+                if (!dragging || dragging.source !== source) return;
+                const next = locateServer(dragging.top + event.y + (scroll.tree || 0));
+                if (next === target || (next && target &&
+                    next.serverKey === target.serverKey && next.placement === target.placement)) return;
+                target = next;
+                redraw();
+            }
+            const pointer = ui.surface({ key: 'pointer/server/' + node.key, label: node.name,
+                w: 24, h: rowHeight, pin: { left: 0, top: 0 },
+                onPointerDown: bind(event => {
+                    if (event.button !== 'left') return;
+                    const entry = serverLayout.find(item => item.key === node.key);
+                    if (!entry) return;
+                    dragging = {
+                        server: true, source, id: node.key, top: entry.top - (scroll.tree || 0),
+                        start: event.y, startX: event.x,
+                    };
+                    target = null;
+                }),
+                onPointerMove: bind(move),
+                onPointerUp: bind(event => {
+                    if (!dragging || dragging.source !== source) return;
+                    const sourceKey = dragging.id;
+                    const hit = event.cancelled ? null
+                        : locateServer(dragging.top + event.y + (scroll.tree || 0));
+                    dragging = null;
+                    target = null;
+                    redraw();
+                    if (hit) data.moveServer(servers.map(item => item.key), sourceKey, hit.serverKey, hit.placement);
+                }),
+            });
+            return ui.frame({ key: 'server-handle/' + node.key, w: 24, h: rowHeight, center: true,
+                cursor: 'grab', help: text('drag') }, [content, pointer]);
+        }
+
         function marker(children) {
             const pin = { left: 30, right: 6 };
             if (target.placement === 'before') pin.top = 0;
@@ -615,7 +686,10 @@ module.exports = desktop.defineWindow(ctx => {
 
         function serverHeader(node) {
             const label = node.name + ' · ' + text(node.closed ? 'expand' : 'collapse');
-            const header = [ui.icon('server', { key: 'server-icon/' + node.key, size: 16, color: 'text-faint', hoverGroupColor: 'text-strong' })];
+            const icon = serverHandle(node, ui.icon('server', {
+                key: 'server-icon/' + node.key, size: 16, color: 'text-faint', hoverGroupColor: 'text-strong',
+            }));
+            const header = [];
             header.push(ui.text(node.name, Object.assign({}, type, {
                 key: 'server-name/' + node.key, weight: 440, color: 'text-faint',
                 hoverGroupColor: 'text-strong', help: node.name,
@@ -624,30 +698,44 @@ module.exports = desktop.defineWindow(ctx => {
                 header.push(indicator(node.signal, text(node.signal), 'server/' + node.key));
             }
             const toggle = ui.frame({ direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight,
-                pl: 8, gap: 8, role: 'button', label, onPress: bind(() => data.toggleServer(node)),
+                gap: 8, pr: 8, role: 'button', label, onPress: bind(() => data.toggleServer(node)),
             }, header);
             const labelText = text('newProject') + ' · ' + node.name;
-            const controls = [toggle, ui.frame({ revealOnHover: true, pr: 4, shrink: false }, [
+            const controls = [icon, toggle, ui.frame({ revealOnHover: true, pr: 4, shrink: false }, [
                 ui.iconButton({ key: 'new-project/' + node.key, icon: 'plus', variant: 'ghost', size: 'small',
                     label: labelText, help: labelText, onPress: bind(() => menu.create(node.key)) }),
             ])];
-            return ui.frame({ key: 'server-row/' + node.key, direction: 'row', align: 'center', h: rowHeight,
-                w: 'full', gap: 0, hoverGroup: true }, controls);
+            return ui.frame(Object.assign({}, button, {
+                key: 'server-row/' + node.key, role: 'group', px: 0, pl: 4, gap: 4,
+            }), controls);
         }
 
         const children = [heading];
         if (!servers.length) {
-            children.push(ui.col({ key: 'tree', scrollY: true, gap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
+            children.push(ui.col({ key: 'tree', scrollY: true, gap: serverGap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
                 onScroll: bind(event => { scroll.tree = event.y; }) }, [
                 ui.text(text('empty'), { key: 'empty-projects', pl: 8, size: 12, color: 'text-muted', h: rowHeight }),
             ]));
         } else {
-            const serverNodes = servers.map(node => ui.col({ key: 'server/' + node.key, w: 'full' }, [
-                serverHeader(node),
-                node.closed ? ui.frame({ key: 'server-closed/' + node.key, w: 'full', h: 0 }) :
-                    ui.col({ key: 'server-projects/' + node.key, w: 'full', pl: 0, gap }, node.projects.map(section)),
-            ]));
-            children.push(ui.col({ key: 'tree', scrollY: true, gap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
+            const serverNodes = servers.map(node => {
+                const serverChildren = [
+                    serverHeader(node),
+                    node.closed ? ui.frame({ key: 'server-closed/' + node.key, w: 'full', h: 0 }) :
+                        ui.col({ key: 'server-projects/' + node.key, w: 'full', pl: 0, gap }, node.projects.map(section)),
+                ];
+                if (target && target.server && target.serverKey === node.key) {
+                    const pin = { left: 8, right: 8 };
+                    if (target.placement === 'before') pin.top = 0;
+                    else pin.bottom = 0;
+                    serverChildren.push(ui.box({
+                        key: 'server-insert/' + node.key, pin, h: 2, radius: 1, fill: 'text-base',
+                    }));
+                }
+                return ui.frame({ key: 'server/' + node.key, direction: 'col', w: 'full',
+                    opacity: dragging && dragging.server && dragging.id === node.key ? 0.18 : 1,
+                }, serverChildren);
+            });
+            children.push(ui.col({ key: 'tree', scrollY: true, gap: serverGap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
                 onScroll: bind(event => { scroll.tree = event.y; }) }, serverNodes));
         }
 

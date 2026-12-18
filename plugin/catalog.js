@@ -64,6 +64,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
                 name: name || serverKey,
                 projects: [],
                 signal: 'idle',
+                updated: 0,
                 closed: collapsed['server:' + serverKey] === true,
             };
             serverMap[serverKey] = node;
@@ -166,14 +167,31 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
         }
         const groups = regular.concat(inboxGroup ? [inboxGroup] : []);
         let signal = 'idle';
+        let updated = 0;
         for (const group of groups) {
             if (priority[group.signal] > priority[signal]) signal = group.signal;
+            updated = Math.max(updated, group.updated);
         }
         server.projects = groups;
         server.signal = signal;
+        server.updated = updated;
     }
 
-    return servers;
+    const indexed = servers.map((node, index) => ({ node, index }));
+    if (order.servers === 'updated') {
+        indexed.sort((a, b) => b.node.updated - a.node.updated || a.index - b.index);
+    } else if (Array.isArray(order.serverOrder) && order.serverOrder.length) {
+        const positions = Object.create(null);
+        order.serverOrder.forEach((key, index) => { positions[key] = index; });
+        const rank = node => positions[node.key] == null ? Infinity : positions[node.key];
+        indexed.sort((a, b) => {
+            const ra = rank(a.node);
+            const rb = rank(b.node);
+            if (ra !== rb) return ra - rb;
+            return a.index - b.index;
+        });
+    }
+    return indexed.map(entry => entry.node);
 }
 
 function flatten(tree) {
@@ -197,6 +215,8 @@ function catalog(store, uuid) {
     function settings() {
         const value = ordering.Get() || {};
         return {
+            servers: value.servers || 'manual',
+            serverOrder: Array.isArray(value.serverOrder) ? value.serverOrder.slice() : [],
             projects: value.projects || 'manual',
             chats: value.chats || 'updated',
             modes: Object.assign({}, value.modes),
@@ -359,6 +379,15 @@ function catalog(store, uuid) {
 
     function sort(kind, mode, groups, target) {
         const order = settings();
+        if (kind === 'servers') {
+            if (mode === 'manual' && !order.serverOrder.length && Array.isArray(groups)) {
+                const keys = groups.map(item => item && item.key).filter(Boolean);
+                if (keys.length) order.serverOrder = keys;
+            }
+            order.servers = mode;
+            ordering.Set(order);
+            return;
+        }
         if (kind === 'projects') {
             if (order.projects === mode) return;
             order.projects = mode;
@@ -380,6 +409,21 @@ function catalog(store, uuid) {
         order.chats = mode;
         order.modes = {};
         if (mode === 'manual') remember(order, flat);
+        ordering.Set(order);
+    }
+
+    function moveServer(orderKeys, source, target, placement) {
+        if (!Array.isArray(orderKeys) || source === target) return;
+        const list = orderKeys.slice();
+        const from = list.indexOf(source);
+        if (from < 0) return;
+        list.splice(from, 1);
+        const at = list.indexOf(target);
+        if (at < 0) list.push(source);
+        else list.splice(at + (placement === 'after' ? 1 : 0), 0, source);
+        const order = settings();
+        order.servers = 'manual';
+        order.serverOrder = list;
         ordering.Set(order);
     }
 
@@ -464,6 +508,7 @@ function catalog(store, uuid) {
         initialize,
         migrate,
         sort,
+        moveServer,
         settings,
         drop,
         read: (chats, current, title, marks, servers) =>
