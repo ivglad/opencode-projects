@@ -40,10 +40,13 @@ Use Conventional Commits in English:
 `version` in `plugin/plugin.toml` is the only version source. GitHub Releases are tag-driven:
 
 - During ordinary development keep `version` equal to the latest released tag. Do not bump it in feature, fix, docs, test, style or refactor commits.
+- Release completed user-visible work before finishing the task. A change is not done until its version is bumped, the release commit and tag are pushed to `origin`, and the GitHub Release exists.
 - Decide the next version only when preparing a release, then bump it once in the dedicated `chore(release): X.Y.Z` commit. Batch unreleased changes into that one release; never bump per change or jump several minor/major versions at once.
+- Version parts are integers and may be multi-digit after the first: `1.9.0` is followed by `1.10.0`, not `2.0.0`. Use semver: features bump minor, fixes bump patch; keep `2.0.0` for actual breaking changes.
 
-1. Bump `version` in `plugin/plugin.toml`, update `README.md` if user-visible behavior changed, and commit (`chore(release): 1.5.0`).
-2. Create and push the matching tag: `git tag v1.5.0 && git push origin main --tags`.
+1. Bump `version` in `plugin/plugin.toml`, update `README.md` if user-visible behavior changed, and commit (`chore(release): X.Y.Z`).
+2. Create and push the release commit and matching tag together: `git tag vX.Y.Z && git push origin main --tags`.
 3. `.github/workflows/release.yml` runs the tests, checks that tag `vX.Y.Z` equals the `plugin.toml` version, packs `opencode-projects/` from `plugin/`, and creates the GitHub Release with generated notes plus `opencode-projects-vX.Y.Z.zip`.
+4. Verify the workflow succeeded and the GitHub Release for that tag is published before reporting completion.
 
 Published tags stay fixed; ship fixes as a new patch version. Generated notes read commit subjects, so keep them Conventional Commits in English.
