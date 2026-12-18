@@ -1,14 +1,27 @@
 // Server identity is part of a chat's address, including when two servers share an ID.
+function normalize(key) {
+    return key && key !== 'sidecar' ? key : 'local';
+}
+
 function host(chat) {
-    return chat.serverId && chat.serverId !== 'sidecar' ? chat.serverId : 'local';
+    return normalize(chat && chat.serverId);
 }
 
 function address(chat) {
     return [host(chat), chat.id].join('\0');
 }
 
+function hostOfKey(key) {
+    const index = key.indexOf('\0');
+    return normalize(index < 0 ? key : key.slice(0, index));
+}
+
 const inbox = '__unassigned';
 const priority = { idle: 0, busy: 1, unread: 2, error: 3, 'waiting-question': 4, 'waiting-permission': 5 };
+
+function inboxScope(serverKey) {
+    return inbox + '\0' + normalize(serverKey);
+}
 
 function activity(chat, mark) {
     // A viewed failure returns to idle; API 1.21 keeps terminal error status.
@@ -22,48 +35,156 @@ function timestamp(row) {
     return row.chat.updated || row.chat.created || 0;
 }
 
-function modeFor(order, id) {
-    return order.modes && order.modes[id] || order.chats || 'updated';
+function modeFor(order, scope) {
+    return order.modes && order.modes[scope] || order.chats || 'updated';
 }
 
-function sections(projects, links, collapsed, chats, current, inboxTitle, order, marks) {
-    const groups = projects.concat([{ id: inbox, name: inboxTitle }]).map(project => ({
-        project, rows: [], signal: 'idle', updated: 0,
-        mode: modeFor(order, project.id),
-        closed: project.id === inbox ? collapsed[inbox] !== false : !!collapsed[project.id],
-    }));
-    const index = Object.create(null);
-    for (const group of groups) index[group.project.id] = group;
+function ownerOf(folder, links) {
+    if (folder && folder.serverId) return normalize(folder.serverId);
+    if (links) {
+        for (const key of Object.keys(links)) {
+            if (links[key] === folder.id) return hostOfKey(key);
+        }
+    }
+    return 'local';
+}
+
+// Build the sidebar hierarchy: servers -> projects -> chats, plus a hidden-unless-used
+// Unassigned group at the bottom of each server.
+function sections(projects, links, collapsed, chats, current, inboxTitle, order, marks, listedServers) {
+    const servers = [];
+    const serverMap = Object.create(null);
+
+    function addServer(key, name) {
+        const serverKey = normalize(key);
+        let node = serverMap[serverKey];
+        if (!node) {
+            node = {
+                key: serverKey,
+                name: name || serverKey,
+                projects: [],
+                signal: 'idle',
+                closed: collapsed['server:' + serverKey] === true,
+            };
+            serverMap[serverKey] = node;
+            servers.push(node);
+        } else if (name && (node.name === serverKey || !node.name)) {
+            node.name = name;
+        }
+        return node;
+    }
+
+    for (const server of listedServers || []) {
+        if (server && server.key) addServer(server.key, server.name || server.label || server.key);
+    }
+    for (const chat of chats || []) {
+        if (chat && chat.id && !chat.parentId) addServer(host(chat));
+    }
+    for (const project of projects || []) addServer(ownerOf(project, links));
+
+    const projectGroups = Object.create(null);
+    for (const project of projects || []) {
+        const serverKey = ownerOf(project, links);
+        const server = addServer(serverKey);
+        const scope = project.id;
+        const group = {
+            project: Object.assign({}, project, { serverId: serverKey }),
+            serverKey,
+            scope,
+            rows: [],
+            signal: 'idle',
+            updated: 0,
+            mode: modeFor(order, scope),
+            closed: !!collapsed[project.id],
+        };
+        projectGroups[project.id] = group;
+        server.projects.push(group);
+    }
+
+    function ensureInbox(server) {
+        const scope = inboxScope(server.key);
+        if (!server.inboxGroup) {
+            server.inboxGroup = {
+                project: { id: inbox, name: inboxTitle, serverId: server.key },
+                serverKey: server.key,
+                scope,
+                rows: [],
+                signal: 'idle',
+                updated: 0,
+                mode: modeFor(order, scope),
+                closed: Object.prototype.hasOwnProperty.call(collapsed, scope)
+                    ? !!collapsed[scope]
+                    : collapsed[inbox] !== false,
+                inbox: true,
+            };
+        }
+        return server.inboxGroup;
+    }
+
     const seen = Object.create(null);
     const selected = current && address(current);
-    for (const chat of chats) {
+    for (const chat of chats || []) {
         if (!chat || !chat.id || chat.parentId) continue;
         const key = address(chat);
         if (seen[key]) continue;
         seen[key] = true;
-        const group = index[links[key]] || index[inbox];
-        const isUnread = !(selected === key) && !!(marks && marks[key] === 'unread');
-        const mark = selected === key ? 'read' : marks && marks[key];
+        const server = addServer(host(chat));
+        const assigned = links[key];
+        const group = (assigned && projectGroups[assigned]) || ensureInbox(server);
+        const target = group.serverKey === server.key ? group : ensureInbox(server);
+        const isSelected = selected === key;
+        const mark = isSelected ? 'read' : marks && marks[key];
         const signal = activity(chat, mark);
-        if (priority[signal] > priority[group.signal]) group.signal = signal;
-        const row = { chat, key, signal, unread: isUnread, active: selected === key };
-        group.updated = Math.max(group.updated, timestamp(row));
-        group.rows.push(row);
+        if (priority[signal] > priority[target.signal]) target.signal = signal;
+        const row = { chat, key, signal, unread: !isSelected && mark === 'unread', active: isSelected };
+        target.updated = Math.max(target.updated, timestamp(row));
+        target.rows.push(row);
     }
-    for (const group of groups) {
+
+    for (const group of Object.values(projectGroups)) {
         const positions = Object.create(null);
-        const saved = order.lists[group.project.id] || [];
-        if (group.mode === 'manual') saved.forEach((key, i) => { positions[key] = i; });
+        const saved = order.lists[group.scope] || [];
+        if (group.mode === 'manual') saved.forEach((key, index) => { positions[key] = index; });
         const rank = item => positions[item.key] == null ? saved.length : positions[item.key];
         group.rows.sort((a, b) => rank(a) - rank(b) || timestamp(b) - timestamp(a));
     }
-    if (order.projects === 'updated') {
-        const unassigned = groups.pop();
-        groups.sort((a, b) => b.updated - a.updated);
-        groups.push(unassigned);
+
+    for (const server of servers) {
+        const regular = server.projects.slice();
+        let inboxGroup = null;
+        if (server.inboxGroup) {
+            inboxGroup = server.inboxGroup;
+            const positions = Object.create(null);
+            const saved = order.lists[inboxGroup.scope] || [];
+            if (inboxGroup.mode === 'manual') saved.forEach((key, index) => { positions[key] = index; });
+            const rank = item => positions[item.key] == null ? saved.length : positions[item.key];
+            inboxGroup.rows.sort((a, b) => rank(a) - rank(b) || timestamp(b) - timestamp(a));
+            if (!inboxGroup.rows.length) inboxGroup = null;
+        }
+        if (order.projects === 'updated') {
+            regular.sort((a, b) => b.updated - a.updated);
+        }
+        const groups = regular.concat(inboxGroup ? [inboxGroup] : []);
+        let signal = 'idle';
+        for (const group of groups) {
+            if (priority[group.signal] > priority[signal]) signal = group.signal;
+        }
+        server.projects = groups;
+        server.signal = signal;
     }
-    const last = groups[groups.length - 1];
-    if (last && last.project.id === inbox && last.rows.length === 0) groups.pop();
+
+    return servers;
+}
+
+function flatten(tree) {
+    const groups = [];
+    for (const item of tree || []) {
+        if (item && Array.isArray(item.projects)) {
+            for (const group of item.projects) groups.push(group);
+        } else if (item && item.project) {
+            groups.push(item);
+        }
+    }
     return groups;
 }
 
@@ -75,29 +196,102 @@ function catalog(store, uuid) {
     const ordering = store.Value('ordering', {});
     function settings() {
         const value = ordering.Get() || {};
-        return { projects: value.projects || 'manual', chats: value.chats || 'updated',
-            modes: Object.assign({}, value.modes), lists: Object.assign({}, value.lists) };
+        return {
+            projects: value.projects || 'manual',
+            chats: value.chats || 'updated',
+            modes: Object.assign({}, value.modes),
+            lists: Object.assign({}, value.lists),
+        };
     }
     const all = () => projects.Get() || [];
     const links = () => membership.Get() || {};
 
-    function save(name, existing) {
+    // One-time ownership migration: legacy projects had no server. A folder with
+    // chats from several servers is split so every project belongs to one server.
+    function migrate(defaultServer) {
+        const current = all();
+        if (!current.some(folder => !folder.serverId)) return;
+        const currentLinks = links();
+        const nextLinks = Object.assign({}, currentLinks);
+        const order = settings();
+        let linksChanged = false;
+        let orderChanged = false;
+        const nextFolders = [];
+        for (const folder of current) {
+            if (folder.serverId) {
+                nextFolders.push(folder);
+                continue;
+            }
+            const hosts = [];
+            for (const key of Object.keys(currentLinks)) {
+                if (currentLinks[key] !== folder.id) continue;
+                const serverKey = hostOfKey(key);
+                if (!hosts.includes(serverKey)) hosts.push(serverKey);
+            }
+            const owner = hosts[0] || normalize(defaultServer);
+            nextFolders.push(Object.assign({}, folder, { serverId: owner }));
+            for (const extra of hosts.slice(1)) {
+                const cloneId = uuid();
+                nextFolders.push(Object.assign({}, folder, { id: cloneId, serverId: extra }));
+                for (const key of Object.keys(currentLinks)) {
+                    if (currentLinks[key] === folder.id && hostOfKey(key) === extra) {
+                        nextLinks[key] = cloneId;
+                        linksChanged = true;
+                    }
+                }
+                if (order.lists[folder.id]) {
+                    const moved = order.lists[folder.id].filter(key => hostOfKey(key) === extra);
+                    const rest = order.lists[folder.id].filter(key => hostOfKey(key) !== extra);
+                    if (moved.length) {
+                        order.lists[cloneId] = moved;
+                        order.lists[folder.id] = rest;
+                        orderChanged = true;
+                    }
+                }
+                if (order.modes[folder.id]) {
+                    order.modes[cloneId] = order.modes[folder.id];
+                    orderChanged = true;
+                }
+            }
+        }
+        projects.Set(nextFolders);
+        if (linksChanged) membership.Set(nextLinks);
+        if (orderChanged) ordering.Set(order);
+    }
+
+    function save(name, existing, serverId) {
         const id = existing || uuid();
-        if (existing) projects.Set(all().map(item => item.id === id ? { id, name } : item));
-        else projects.Set(all().concat([{ id, name }]));
+        if (existing) {
+            projects.Set(all().map(item => item.id === id ? Object.assign({}, item, { name }) : item));
+        } else {
+            projects.Set(all().concat([{ id, name, serverId: normalize(serverId) }]));
+        }
         return id;
     }
 
+    function projectsFor(serverKey) {
+        const key = normalize(serverKey);
+        const currentLinks = links();
+        return all().filter(project => ownerOf(project, currentLinks) === key);
+    }
+
     function place(key, id, first = false) {
-        if (id !== inbox && !all().some(p => p.id === id)) return;
+        const target = id === inbox ? null : all().find(project => project.id === id);
+        if (id !== inbox && !target) return;
+        if (target && ownerOf(target, links()) !== hostOfKey(key)) return;
         const next = Object.assign({}, links());
         const previous = next[key] || inbox;
         if (previous !== id) {
+            const hostKey = hostOfKey(key);
             const order = settings();
-            if (order.lists[previous]) order.lists[previous] = order.lists[previous].filter(item => item !== key);
-            if (modeFor(order, id) === 'manual') {
-                const list = (order.lists[id] || []).filter(item => item !== key);
-                order.lists[id] = first ? [key].concat(list) : list.concat(key);
+            const previousScope = previous === inbox ? inboxScope(hostKey) : previous;
+            const targetScope = id === inbox ? inboxScope(hostKey) : id;
+            if (order.lists[previousScope]) {
+                order.lists[previousScope] = order.lists[previousScope].filter(item => item !== key);
+            }
+            if (modeFor(order, targetScope) === 'manual') {
+                const list = (order.lists[targetScope] || []).filter(item => item !== key);
+                order.lists[targetScope] = first ? [key].concat(list) : list.concat(key);
             }
             ordering.Set(order);
         }
@@ -109,6 +303,7 @@ function catalog(store, uuid) {
     function remove(id) {
         const order = settings();
         delete order.lists[id];
+        if (order.modes) delete order.modes[id];
         ordering.Set(order);
         const next = Object.assign({}, links());
         for (const key of Object.keys(next)) if (next[key] === id) delete next[key];
@@ -120,8 +315,24 @@ function catalog(store, uuid) {
     }
 
     function toggle(group) {
+        const key = group.scope || group.project.id;
         const flags = Object.assign({}, closed.Get());
-        flags[group.project.id] = !group.closed;
+        flags[key] = !group.closed;
+        closed.Set(flags);
+    }
+
+    function toggleServer(server) {
+        const key = 'server:' + server.key;
+        const flags = Object.assign({}, closed.Get());
+        flags[key] = !server.closed;
+        closed.Set(flags);
+    }
+
+    function openServer(serverKey) {
+        const key = 'server:' + normalize(serverKey);
+        const flags = Object.assign({}, closed.Get());
+        if (flags[key] === false) return;
+        flags[key] = false;
         closed.Set(flags);
     }
 
@@ -129,24 +340,24 @@ function catalog(store, uuid) {
         if (!seed || !seed.id || !seed.name) return;
         const stamp = JSON.stringify([address(seed), seed.name]);
         if (setup.Get() === stamp) return;
-        const found = all().find(item => item.name === seed.name);
-        place(address(seed), found ? found.id : save(seed.name));
+        const serverKey = host(seed);
+        const found = all().find(item => item.name === seed.name && ownerOf(item, links()) === serverKey);
+        place(address(seed), found ? found.id : save(seed.name, null, serverKey));
         setup.Set(stamp);
     }
 
     function remember(order, groups) {
         for (const group of groups) {
-            const id = group.project.id;
+            const scope = group.scope || group.project.id;
             const keys = group.rows.map(item => item.key);
-            // A disconnected server may still have manually positioned chats.
             const visible = Object.create(null);
             for (const key of keys) visible[key] = true;
-            const missing = (order.lists[id] || []).filter(key => !visible[key]);
-            order.lists[id] = keys.concat(missing);
+            const missing = (order.lists[scope] || []).filter(key => !visible[key]);
+            order.lists[scope] = keys.concat(missing);
         }
     }
 
-    function sort(kind, mode, groups, projectId) {
+    function sort(kind, mode, groups, target) {
         const order = settings();
         if (kind === 'projects') {
             if (order.projects === mode) return;
@@ -155,63 +366,112 @@ function catalog(store, uuid) {
             return;
         }
         if (kind !== 'chats') return;
-        if (projectId != null) {
-            const group = groups.find(g => g.project.id === projectId);
-            if (!group) return;
+        const flat = flatten(groups);
+        let group = null;
+        if (target && typeof target === 'object') group = target;
+        else if (target != null) group = flat.find(item => item.scope === target || item.project.id === target);
+        if (group) {
+            const scope = group.scope || group.project.id;
             if (mode === 'manual') remember(order, [group]);
-            order.modes[projectId] = mode;
+            order.modes[scope] = mode;
             ordering.Set(order);
             return;
         }
         order.chats = mode;
         order.modes = {};
-        if (mode === 'manual') remember(order, groups);
+        if (mode === 'manual') remember(order, flat);
         ordering.Set(order);
     }
 
-    function drop(groups, payload, projectId, anchor, placement) {
-        const target = groups.find(g => g.project.id === projectId);
+    function drop(groups, payload, projectId, anchor, placement, serverKey) {
+        const flat = flatten(groups);
+        let target = null;
+        if (serverKey) target = flat.find(group => group.serverKey === serverKey && group.project.id === projectId);
+        if (!target) target = flat.find(group => group.project.id === projectId);
         if (!target || typeof payload !== 'string') return;
         const order = settings();
         const after = placement === 'after' ? 1 : 0;
+
         if (payload.startsWith('folder:')) {
             if (order.projects !== 'manual') return;
             const source = payload.slice(7);
             if (source === projectId || source === inbox) return;
-            const moving = all().find(p => p.id === source);
+            const moving = all().find(project => project.id === source);
             if (!moving) return;
-            const rest = groups.map(g => g.project).filter(p => p.id !== source && p.id !== inbox);
-            const at = projectId === inbox ? rest.length : rest.findIndex(p => p.id === projectId) + after;
-            rest.splice(at, 0, moving);
-            projects.Set(rest);
+            const currentLinks = links();
+            const sourceServer = ownerOf(moving, currentLinks);
+            const targetServer = target.serverKey || serverKey;
+            if (targetServer && targetServer !== sourceServer) return;
+            const targetProject = projectId === inbox ? null : all().find(project => project.id === projectId);
+            if (projectId !== inbox && (!targetProject || ownerOf(targetProject, currentLinks) !== sourceServer)) return;
+            const current = all();
+            const serverFolders = current.filter(project => ownerOf(project, currentLinks) === sourceServer && project.id !== source);
+            if (projectId === inbox) {
+                serverFolders.push(moving);
+            } else {
+                const at = serverFolders.findIndex(project => project.id === projectId);
+                if (at < 0) return;
+                serverFolders.splice(at + after, 0, moving);
+            }
+            const positions = [];
+            current.forEach((project, index) => {
+                if (ownerOf(project, currentLinks) === sourceServer) positions.push(index);
+            });
+            const next = current.slice();
+            positions.forEach((position, index) => { next[position] = serverFolders[index]; });
+            projects.Set(next);
             return;
         }
+
         if (!payload.startsWith('chat:')) return;
         const key = payload.slice(5);
-        if (key === anchor || !groups.some(g => g.rows.some(item => item.key === key))) return;
-        if (modeFor(order, projectId) !== 'manual') {
-            if ((links()[key] || inbox) !== projectId) place(key, projectId);
+        if (key === anchor || !flat.some(group => group.rows.some(item => item.key === key))) return;
+        const chatServer = hostOfKey(key);
+        if ((target.serverKey && target.serverKey !== chatServer) || (serverKey && serverKey !== chatServer)) return;
+        const targetId = target.project.id;
+        if (targetId !== inbox) {
+            const folder = all().find(project => project.id === targetId);
+            if (!folder || ownerOf(folder, links()) !== chatServer) return;
+        }
+        const scope = target.scope || (targetId === inbox ? inboxScope(chatServer) : targetId);
+        if (modeFor(order, scope) !== 'manual') {
+            if ((links()[key] || inbox) !== targetId) place(key, targetId);
             return;
         }
         remember(order, [target]);
-        const list = order.lists[projectId].filter(item => item !== key);
+        const list = (order.lists[scope] || []).filter(item => item !== key);
         if (anchor && !list.includes(anchor)) return;
         const previous = links()[key] || inbox;
-        if (previous !== projectId) {
-            place(key, projectId);
-            order.lists[previous] = (order.lists[previous] || []).filter(item => item !== key);
+        if (previous !== targetId) {
+            place(key, targetId);
+            const previousScope = previous === inbox ? inboxScope(chatServer) : previous;
+            order.lists[previousScope] = (order.lists[previousScope] || []).filter(item => item !== key);
         }
         list.splice(anchor ? list.indexOf(anchor) + after : 0, 0, key);
-        order.lists[projectId] = list;
+        order.lists[scope] = list;
         ordering.Set(order);
     }
 
-    return { all, save, place, remove, toggle, initialize, sort, settings, drop,
-        read: (chats, current, title, marks) => sections(all(), links(), closed.Get() || {}, chats, current, title, settings(), marks),
+    return {
+        all,
+        save,
+        projectsFor,
+        place,
+        remove,
+        toggle,
+        toggleServer,
+        openServer,
+        initialize,
+        migrate,
+        sort,
+        settings,
+        drop,
+        read: (chats, current, title, marks, servers) =>
+            sections(all(), links(), closed.Get() || {}, chats, current, title, settings(), marks, servers),
         watch: callback => {
             for (const value of [projects, membership, closed, ordering]) value.Changed.Connect(callback);
         },
     };
 }
 
-module.exports = { catalog, host, address, inbox, modeFor };
+module.exports = { catalog, host, address, inbox, modeFor, normalize };

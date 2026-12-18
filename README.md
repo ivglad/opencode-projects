@@ -2,19 +2,20 @@
 
 **English** | [Русский](#русский)
 
-Sidebar plugin for OpenCode Desktop (contract 1.21). Projects group chats from different servers into one place. Dragging a chat or using its context menu moves it between groups; files on disk are not changed.
+Sidebar plugin for OpenCode Desktop (contract 1.21). Projects live inside servers, so every chat has a clear server → project → chat path. Dragging a chat or using its context menu moves it between projects; files on disk are not changed.
 
 ## Benefits
 
-- All chats from every listed server in one sidebar, with each chat's server name shown below its title.
-- Projects are simple chat groups that may contain chats from different servers: rename, delete, and reorder them without changing working directories.
-- Manual ordering with drag and drop: drag folders by their icon and chats by the handle that appears on hover.
-- Sorting modes, manual and recently updated, configured globally and separately for each folder.
-- Native-like styling: muted folder labels, two-line chat rows, compact age labels (`now`, `5m`, `2h`, `3d`), status dots, and the Soft Radar activity indicator for running chats.
-- Status at a glance: permission requests and questions share an attention dot, errors use a red dot that clears once the chat has been viewed, unread replies use a blue dot, and collapsed folders show their most important status.
-- "Unassigned" appears only when at least one chat belongs to it.
-- JSON export through the system save dialog.
-- Interface and documentation in English, with Russian localization included.
+- Servers at the top level, each with its own projects and their chats.
+- Create a project directly in a server with the plus button on that server's header. A project belongs to one server and can contain only that server's chats.
+- Existing projects keep their chats. Legacy folders without an owner are assigned automatically, and mixed folders are split per server without losing assignments.
+- All projects inside a server can be ordered manually by dragging a project's folder icon or by recently updated.
+- Each project has its own chat sorting mode (manual or recently updated), opened from the project's context menu.
+- Single-line chat rows with the native-like title colors; the right side shows the last-update age (`now`, `5m`, `2h`, `3d`) only when the chat has no status or loader. A status dot or loader replaces the age while active.
+- Status at a glance: permission requests and questions share an attention dot, errors use a red dot that clears once the chat has been viewed, unread replies use a blue dot, and collapsed servers/projects show their most important status.
+- Soft Radar activity indicator (5x5 animated dots) for working chats, with independent keys per loader so several loaders animate together. The animation timer stops when no loader is visible.
+- "Unassigned" appears under a server only when that server has unassigned chats.
+- JSON export through the system save dialog. Interface and documentation in English, with Russian localization included.
 
 ## Installation
 
@@ -22,19 +23,17 @@ Copy the contents of `plugin/` into `plugins/opencode-projects/` in the Desktop 
 
 ## Panel behavior
 
-Click a project name to expand up to ten chats; longer lists scroll inside the folder. Click the "Projects" heading to collapse the whole panel. Panel height is limited to 520 points, leaving room beneath it for the native two-line rows and at least five visible Recent chats in the standard window.
+Click a server or project name to collapse or expand it. The plus button on a server header creates a project directly in that server; the plus button in the overall Projects header uses the active server. Click the "Projects" heading to collapse the whole panel. The panel height is limited so at least five native Recent rows stay visible in the standard window.
 
-Folder names use the muted native section-label color, and running chats show the same 5x5 dot-matrix activity indicator as desktop rows. Each chat row has a title line and a metadata line with its server and last-update age.
+## Moving chats and projects
 
-## Moving chats
+In manual projects mode, drag a project's folder icon to reorder it inside its server; neighboring projects part at the insertion point. In manual chats mode for a project, drag a chat by the hover grip handle; a thin neutral line marks the insertion point. Drop a chat on a project header to make it first, or onto another project of the same server. Cross-server moves are rejected; use the chat context menu to move a chat only between projects of its own server.
 
-In manual mode, drag a folder by its icon; neighboring folders part at the insertion point. Drag a chat by the handle that appears to the left of its title on hover; a thin neutral line marks the insertion point. Drop a chat on a project header to make it first. "Unassigned" stays at the bottom when it has chats.
-
-The menu next to the plus button or the context menu on the "Projects" heading opens global project and chat order settings. The context menu on any folder opens its own "Chat sorting" submenu (Manual or Recently updated). Each folder keeps its own mode; in manual mode its chats can be reordered by dragging, while automatic mode hides drag handles and sorts by update time. A chat can still be dropped into an automatically sorted folder (its header highlights as a target) or moved with the chat context menu.
+The overall Projects menu sets project order and the default chat order for every project. Each project's context menu opens "Chat sorting" (Manual or Recently updated). In recently updated mode drag handles are hidden and chats sort by update time; in manual mode their order is persisted.
 
 ## Local setup
 
-`plugin/local.js` is optional, ignored by Git, and exports an object with `name`, `serverId`, and `id`. It binds one chat to a project once on first launch.
+`plugin/local.js` is optional, ignored by Git, and exports an object with `name`, `serverId`, and `id`. It binds one chat to a project in that server once on first launch.
 
 ## Testing
 
@@ -46,19 +45,20 @@ node --test test/sidebar.test.cjs
 
 ## Русский
 
-Плагин боковой панели OpenCode Desktop (контракт 1.21). Проекты объединяют чаты с разных серверов в одном месте. Перетаскивание и контекстное меню переносят чат между группами; файлы на диске при этом не меняются.
+Плагин боковой панели OpenCode Desktop (контракт 1.21). Проекты принадлежат серверам, поэтому путь к каждому чату — сервер → проект → чат. Перетаскивание и контекстное меню переносят чат между проектами; файлы на диске не меняются.
 
 ### Преимущества
 
-- Все чаты со всех перечисленных серверов в одной панели; под названием каждого чата показано имя его сервера.
-- Проекты работают как простые группы чатов и могут содержать чаты с разных серверов: их можно переименовывать, удалять и менять их порядок без смены рабочего каталога.
-- Ручной порядок задаётся перетаскиванием: папки тянут за значок, чаты за ручку, которая появляется при наведении.
-- Два режима сортировки, ручной и по последнему обновлению, настраиваются глобально и отдельно для каждой папки.
-- Оформление в стиле нативного сайдбара: приглушённые названия папок, двухстрочные чаты, компактные подписи времени (`now`, `5m`, `2h`, `3d`), точки статусов и точечный индикатор Soft Radar у работающих чатов.
-- Статусы видны сразу: запрос разрешения и вопрос отмечены общей точкой внимания, ошибка красной точкой, которая сбрасывается после просмотра чата, непрочитанный ответ — синей точкой, а свёрнутая папка показывает самый важный статус.
-- Раздел «Без проекта» показывается, только если в нём есть хотя бы один чат.
-- Экспорт в JSON через системный диалог сохранения.
-- Интерфейс и документация на английском, русская локализация прилагается.
+- Серверы на верхнем уровне, у каждого свои проекты и чаты в них.
+- Проект создаётся сразу внутри сервера кнопкой «плюс» в его заголовке. Проект принадлежит одному серверу и может содержать только его чаты.
+- Существующие проекты сохраняют чаты. Старые папки без владельца автоматически распределяются по серверам, а смешанные папки разделяются без потери привязок.
+- Проекты внутри каждого сервера сортируются вручную перетаскиванием за иконку папки или по последнему обновлению.
+- У каждого проекта свой режим сортировки чатов (вручную или по обновлению), открывается правым кликом по проекту.
+- Однострочные чаты с нативными цветами названий; справа показывается возраст изменения (`now`, `5m`, `2h`, `3d`), только когда у чата нет статуса или лоадера. Точка статуса или лоадер заменяют время.
+- Статусы видны сразу: запрос разрешения и вопрос отмечены общей точкой внимания, ошибка — красной точкой, которая сбрасывается после просмотра, непрочитанный ответ — синей точкой, свёрнутые серверы и проекты показывают самый важный статус.
+- Индикатор работы Soft Radar (анимированная сетка 5×5) с уникальными ключами у каждого лоадера, поэтому несколько лоадеров анимируются одновременно. Таймер анимации останавливается, когда видимых лоадеров нет.
+- Раздел «Без проекта» появляется под сервером, только если у этого сервера есть непривязанные чаты.
+- Экспорт в JSON через системный диалог сохранения. Интерфейс и документация на английском, русская локализация прилагается.
 
 ### Установка
 
@@ -66,19 +66,17 @@ node --test test/sidebar.test.cjs
 
 ### Поведение панели
 
-Клик по названию проекта раскрывает до десяти чатов; длинный список прокручивается внутри папки. Клик по заголовку «Проекты» сворачивает панель целиком. Высота панели ограничена 520 точками: в штатном окне под ней остаётся место для нативных двухстрочных строк и как минимум пяти видимых чатов в «Недавних».
+Клик по названию сервера или проекта сворачивает и раскрывает его. Кнопка «плюс» в заголовке сервера сразу создаёт проект в этом сервере; «плюс» в общем заголовке «Проекты» использует активный сервер. Клик по заголовку «Проекты» сворачивает панель целиком. Высота панели ограничена так, чтобы в штатном окне оставалось место как минимум для пяти строк «Недавних».
 
-Названия папок используют приглушённый цвет заголовков нативного сайдбара, а у работающих чатов показывается такой же точечный индикатор 5×5, как в строках OpenCode Desktop. Каждая строка чата состоит из названия и второй строки с сервером и временем последнего обновления.
+### Перемещение чатов и проектов
 
-### Перемещение чатов
+В ручном режиме проектов потяните за иконку папки, чтобы переставить проект внутри его сервера; соседние проекты плавно раздвигаются в месте вставки. В ручном режиме чатов потяните чат за ручку слева от названия; место вставки показывает тонкая нейтральная линия. Чат, отпущенный на заголовке проекта, становится первым; также его можно перетащить в другой проект того же сервера. Между серверами перенос запрещён; через контекстное меню чата доступны только проекты его сервера.
 
-В ручном режиме папку тянут за значок, соседние папки плавно раздвигаются в месте вставки. У чата ручка появляется слева от названия при наведении, а место вставки показывает тонкая нейтральная линия. Чат, отпущенный на заголовке проекта, становится первым. Раздел «Без проекта» всегда внизу, когда в нём есть чаты.
-
-Меню рядом с кнопкой плюса или правый клик по заголовку «Проекты» открывают общие настройки порядка проектов и чатов. Правый клик по отдельной папке открывает её собственное подменю «Сортировка чатов» (вручную или по обновлению). У каждой папки свой режим: в ручном её чаты можно переставлять перетаскиванием, в автоматическом ручки скрыты, а порядок обновляется по дате переписки. Чат по-прежнему можно перетащить в автоматически сортируемую папку (её заголовок подсветится как цель) или перенести через контекстное меню самого чата.
+Общее меню «Проекты» задаёт порядок проектов и общий режим чатов для всех проектов. Правый клик по проекту открывает «Сортировку чатов» (вручную или по обновлению). В автоматическом режиме ручки скрыты, а порядок задаётся временем обновления; в ручном он сохраняется.
 
 ### Локальная настройка
 
-`plugin/local.js` необязателен, исключён из Git и экспортирует объект с полями `name`, `serverId`, `id`. Он однократно привязывает чат к проекту при первом запуске.
+`plugin/local.js` необязателен, исключён из Git и экспортирует объект с полями `name`, `serverId`, `id`. Он однократно привязывает чат к проекту на указанном сервере при первом запуске.
 
 ### Проверка
 

@@ -1,14 +1,13 @@
 const desktop = require('@opencode/plugin');
 const ui = require('@opencode/ui');
-const { catalog, inbox, modeFor, address, host } = require('./catalog');
+const { catalog, inbox, modeFor, address, host, normalize } = require('./catalog');
 const { shortAge } = require('./format');
 const radar = require('./radar');
 const actions = require('./actions');
 
 const rowHeight = 28;
-const chatHeight = 47;
 const limit = 10;
-// Two-line native rows need room for five visible Recent chats.
+// Native Recent rows render at 47pt; leave room for at least five of them.
 const maxHeight = 520;
 const gap = 1;
 const sectionSpacing = 10;
@@ -23,6 +22,10 @@ function grip() {
     const dot = () => ui.box({ w: 2, h: 2, radius: 1, fill: 'icon-weak' });
     const pair = () => ui.row({ gap: 2 }, [dot(), dot()]);
     return ui.col({ gap: 2, revealOnHover: true }, [pair(), pair(), pair()]);
+}
+
+function groupKey(group) {
+    return group.project.id === inbox ? 'inbox/' + group.serverKey : group.project.id;
 }
 
 module.exports = desktop.defineWindow(ctx => {
@@ -57,38 +60,47 @@ module.exports = desktop.defineWindow(ctx => {
     let timeTimer = null;
     let paintPhase = 0;
 
-    function indicator(state, hint) {
+    function indicator(state, hint, owner) {
         if (state === 'busy') {
+            const prefix = owner || 'busy';
             const rows = [];
             for (let row = 0; row < 5; row++) {
                 const dots = [];
                 for (let col = 0; col < 5; col++) {
                     const index = row * 5 + col;
-                    dots.push(ui.box({ key: 'dot' + index, w: 2, h: 2, radius: 1, shrink: false,
+                    dots.push(ui.box({ key: 'dot/' + prefix + '/' + index, w: 2, h: 2, radius: 1, shrink: false,
                         fill: 'icon-weak', opacity: radar.opacity(index, paintPhase) }));
                 }
-                rows.push(ui.row({ key: 'scan' + row, w: 14, h: 2, gap: 1, align: 'center' }, dots));
+                rows.push(ui.row({ key: 'scan/' + prefix + '/' + row, w: 14, h: 2, gap: 1, align: 'center' }, dots));
             }
-            return ui.frame({ key: 'radar', w: 16, h: 16, center: true, shrink: false,
+            return ui.frame({ key: 'radar/' + prefix, w: 16, h: 16, center: true, shrink: false,
                 role: 'status', label: hint, help: hint }, [
-                ui.col({ key: 'radar-grid', w: 14, h: 14, gap: 1 }, rows),
+                ui.col({ key: 'radar-grid/' + prefix, w: 14, h: 14, gap: 1 }, rows),
             ]);
         }
         const color = state === 'error' ? 'status-danger' : state === 'unread' ? 'accent' : 'status-warning';
         return ui.box({ w: 7, h: 7, radius: 3.5, fill: color, help: hint, label: hint, shrink: false });
     }
 
-    function spinTick() {
-        spinTimer = null;
-        if (!spinActive) return;
-        spinSignal.Fire();
-        if (spinActive && spinTimer === null) spinTimer = setTimeout(spinTick, 125);
+    function armSpin() {
+        if (spinTimer !== null || !spinActive) return;
+        spinTimer = setTimeout(function tick() {
+            spinTimer = null;
+            if (!spinActive) return;
+            spinSignal.Fire();
+            armSpin();
+        }, 125);
     }
 
     function ensureSpinner(active) {
-        spinActive = active && !app.ReducedMotion();
-        if (spinActive && spinTimer === null) spinTimer = setTimeout(spinTick, 125);
-        else if (!spinActive && spinTimer !== null) {
+        const next = !!active && !app.ReducedMotion();
+        if (next === spinActive) {
+            if (next) armSpin();
+            return;
+        }
+        spinActive = next;
+        if (spinActive) armSpin();
+        else if (spinTimer !== null) {
             clearTimeout(spinTimer);
             spinTimer = null;
         }
@@ -101,10 +113,6 @@ module.exports = desktop.defineWindow(ctx => {
             timeSignal.Fire();
             scheduleAge();
         }, wait);
-    }
-
-    function serverKey(key) {
-        return !key || key === 'sidecar' ? 'local' : key;
     }
 
     // Plugin API 1.21 has SessionStatus without viewed/unread marks.
@@ -137,7 +145,7 @@ module.exports = desktop.defineWindow(ctx => {
         const next = Object.create(null);
         const fetched = Object.create(null);
         for (const answer of answers) {
-            if (answer.sessions) fetched[serverKey(answer.key)] = true;
+            if (answer.sessions) fetched[normalize(answer.key)] = true;
         }
         for (const key of Object.keys(marks)) {
             const hostPart = key.slice(0, key.indexOf('\0'));
@@ -145,7 +153,7 @@ module.exports = desktop.defineWindow(ctx => {
         }
         for (const answer of answers) {
             if (!answer.sessions) continue;
-            const hostPart = serverKey(answer.key);
+            const hostPart = normalize(answer.key);
             for (const session of answer.sessions) {
                 const time = session && session.time;
                 if (!session || !session.id || !time || time.idle == null) continue;
@@ -200,15 +208,17 @@ module.exports = desktop.defineWindow(ctx => {
 
     // Interpolate visual translations only. The pointer's own row and all
     // layout boxes stay fixed, including during rapid changes of direction.
-    function animateGap(groups, hit) {
+    function animateGap(servers, hit) {
         if (timer !== null) clearTimeout(timer);
         timer = null;
         const from = offsets;
         const to = Object.create(null);
-        const seam = hit ? groups.findIndex(g => g.project.id === hit.id) : -1;
+        const server = hit && dragging ? servers.find(node => node.key === dragging.serverKey) : null;
+        const items = server ? server.projects : [];
+        const seam = hit && server ? items.findIndex(group => group.project.id === hit.id) : -1;
         if (seam >= 0) {
-            for (let i = 0; i < groups.length; i++) {
-                const id = groups[i].project.id;
+            for (let i = 0; i < items.length; i++) {
+                const id = items[i].project.id;
                 if (dragging.source === 'folder:' + id) continue;
                 const above = i < seam;
                 const distance = above ? seam - i - 1 : i - seam;
@@ -222,19 +232,29 @@ module.exports = desktop.defineWindow(ctx => {
             const t = reduced ? 1 : Math.min(1, Math.max(0, clock.Now() - start) / duration);
             const ease = 1 - (1 - t) ** 3;
             offsets = Object.create(null);
-            for (const { project } of groups) {
-                const id = project.id;
-                const a = from[id] || 0;
-                const b = to[id] || 0;
-                if (a || b) offsets[id] = a + (b - a) * ease;
+            for (const node of servers) {
+                for (const group of node.projects) {
+                    const id = group.project.id;
+                    const a = from[id] || 0;
+                    const b = to[id] || 0;
+                    if (a || b) offsets[id] = a + (b - a) * ease;
+                }
             }
             timer = t < 1 ? setTimeout(tick, 16) : null;
             motion.Fire();
         }
         tick();
     }
+
     let seed;
     try { seed = require('./local'); } catch (_) { /* Optional, machine-local project binding. */ }
+    let defaultServer = 'local';
+    try {
+        const current = serversService && typeof serversService.Current === 'function'
+            ? serversService.Current() : null;
+        if (current) defaultServer = normalize(current);
+    } catch (_) { /* Fall back to local. */ }
+    data.migrate(defaultServer);
     data.initialize(seed);
     data.watch(redraw);
     sessions.Changed.Connect(session => {
@@ -276,35 +296,50 @@ module.exports = desktop.defineWindow(ctx => {
         const reduced = app.ReducedMotion();
         paintPhase = reduced ? 0.62 : (((now - spinStart) / 1000) / radar.loopSeconds) % 1;
         const title = text('projects');
+        const serverList = serversService && typeof serversService.List === 'function'
+            ? (serversService.List() || []).map(server => ({
+                key: normalize(server.key), name: server.name || server.label || server.key,
+            })) : [];
         // Animation-only frames keep the cached session snapshot; state changes
         // increment the main redraw signal and rebuild it.
         if (!snapshot || snapshot.version !== version) {
-            const servers = sessions.List({ server: '*' }) || [];
-            const chats = servers.length ? servers : sessions.List() || [];
-            const serverNames = Object.create(null);
-            const listed = serversService && typeof serversService.List === 'function'
-                ? serversService.List() || [] : [];
-            for (const server of listed) {
-                if (!server || !server.key) continue;
-                serverNames[serverKey(server.key)] = server.name || server.label || server.key;
-            }
+            const activeSessions = sessions.List({ server: '*' }) || [];
+            const chats = activeSessions.length ? activeSessions : sessions.List() || [];
             snapshot = {
                 version,
-                groups: data.read(chats, sessions.Routed(), text('inbox'), marks),
+                servers: data.read(chats, sessions.Routed(), text('inbox'), marks, serverList),
                 order: data.settings(),
-                servers: serverNames,
             };
         }
-        const { groups, order, servers: serverNames } = snapshot;
+        const { servers, order } = snapshot;
+
         let busyVisible = false;
-        for (const group of groups) {
-            if (group.closed) {
-                if (group.signal === 'busy') busyVisible = true;
-            } else if (group.rows.some(row => row.signal === 'busy')) {
-                busyVisible = true;
+        for (const node of servers) {
+            if (node.closed) {
+                if (node.signal === 'busy') busyVisible = true;
+                continue;
+            }
+            for (const group of node.projects) {
+                if (group.closed) {
+                    if (group.signal === 'busy') busyVisible = true;
+                } else if (group.rows.some(row => row.signal === 'busy')) {
+                    busyVisible = true;
+                }
             }
         }
         ensureSpinner(busyVisible && !minimized);
+
+        function activeServerKey() {
+            try {
+                const current = serversService && typeof serversService.Current === 'function'
+                    ? serversService.Current() : null;
+                if (current) return normalize(current);
+            } catch (_) { /* Ignore optional service failure. */ }
+            const routed = sessions.Routed();
+            if (routed && routed.id) return host(routed);
+            return servers[0] ? servers[0].key : 'local';
+        }
+
         async function sorting(event) {
             const choices = kind => ['manual', 'updated'].map(mode => ({
                 id: kind + '/' + mode, title: text(kind + '.' + mode), checked: order[kind] === mode,
@@ -315,9 +350,10 @@ module.exports = desktop.defineWindow(ctx => {
             }));
             if (picked) {
                 const parts = picked.split('/');
-                data.sort(parts[0], parts[1], groups);
+                data.sort(parts[0], parts[1], servers);
             }
         }
+
         const heading = ui.row({ h: rowHeight, w: 'full', align: 'center', pr: 4 }, [
             ui.frame({ grow: 1, h: rowHeight, pl: 8, justify: 'center', role: 'button', label: title,
                 onContextMenu: bind(sorting), onPress: bind(() => { minimized = !minimized; redraw(); }) }, [
@@ -325,72 +361,93 @@ module.exports = desktop.defineWindow(ctx => {
             ]),
             ui.iconButton({ key: 'sorting', icon: 'select-chevron', variant: 'ghost', size: 'small',
                 label: text('sort'), help: text('sort'), onPress: bind(() => sorting()) }),
-            ui.iconButton({ icon: 'plus', variant: 'ghost', size: 'small', label: text('create'),
-                onPress: bind(() => { minimized = false; redraw(); menu.create(); }) }),
+            ui.iconButton({ key: 'new-project', icon: 'plus', variant: 'ghost', size: 'small', label: text('create'),
+                onPress: bind(() => { minimized = false; redraw(); menu.create(activeServerKey()); }) }),
         ]);
         if (minimized) return ui.col({ w: 'full', mb: sectionSpacing }, [heading]);
 
-        // A captured pointer keeps reporting coordinates relative to the handle,
-        // even after it leaves the source row. Hover events are not needed.
+        // Geometry of the visible tree: server header, then each open
+        // server's projects. Used only for pointer drag hit testing.
         const layout = [];
         let height = 0;
-        for (const group of groups) {
-            const count = group.closed ? 0 : Math.min(limit, group.rows.length);
-            const body = group.closed ? 0 : group.rows.length ? count * chatHeight : rowHeight;
-            const size = rowHeight + body;
-            layout.push({ group, top: height, size });
-            height += size + gap;
-        }
+        servers.forEach((node, serverIndex) => {
+            height += rowHeight;
+            if (!node.closed) {
+                node.projects.forEach((group, projectIndex) => {
+                    const count = group.closed ? 0 : Math.min(limit, group.rows.length);
+                    const body = group.closed ? 0 : group.rows.length ? count * rowHeight : rowHeight;
+                    const size = rowHeight + body;
+                    layout.push({ group, serverKey: node.key, top: height, size });
+                    height += size;
+                    if (projectIndex < node.projects.length - 1) height += gap;
+                });
+            }
+            if (serverIndex < servers.length - 1) height += gap;
+        });
+
         function offset(group) {
             if (group.rows.length <= limit) return 0;
-            return Math.min(scroll[group.project.id] || 0, (group.rows.length - limit) * chatHeight);
+            return Math.min(scroll[group.scope] || 0, (group.rows.length - limit) * rowHeight);
         }
-        // A seam belongs to the folder below it. Both halves adjoining the
+
+        // A seam belongs to the project below it. Both halves adjoining the
         // seam resolve to the same key, independent of visual offsets.
         function folderGap(y) {
-            const origin = layout.findIndex(a => 'folder:' + a.group.project.id === dragging.source);
+            if (!dragging) return null;
+            const entries = layout.filter(entry => entry.serverKey === dragging.serverKey);
+            if (!entries.length) return null;
+            const origin = entries.findIndex(entry => 'folder:' + entry.group.project.id === dragging.source);
             if (origin < 0) return null;
-            if (y < 0 || y >= height) return null;
-            const at = layout.findIndex(a => a.group.project.id === inbox || y < a.top + rowHeight / 2);
+            const top = entries[0].top - rowHeight;
+            const last = entries[entries.length - 1];
+            const bottom = last.top + last.size;
+            if (y < top || y > bottom) return null;
+            const at = entries.findIndex(entry => entry.group.project.id === inbox || y < entry.top + rowHeight / 2);
             if (at < 0) {
-                const last = layout.length - 1;
-                if (last < 0 || last === origin) return null;
-                return { id: layout[last].group.project.id, folder: true, placement: 'after' };
+                if (origin === entries.length - 1) return null;
+                return { id: last.group.project.id, serverKey: dragging.serverKey, folder: true, placement: 'after' };
             }
             if (at === origin || at === origin + 1) return null;
-            return { id: layout[at].group.project.id, folder: true, placement: 'before' };
+            return { id: entries[at].group.project.id, serverKey: dragging.serverKey, folder: true, placement: 'before' };
         }
+
         function locate(event) {
+            if (!dragging) return null;
             const y = dragging.top + event.y + (scroll.tree || 0);
             if (event.x < -8) return null;
             if (dragging.folder) return folderGap(y);
             if (y < (scroll.tree || 0) || y >= (scroll.tree || 0) + maxHeight - rowHeight) return null;
-            const area = layout.find(a => y >= a.top && y < a.top + a.size + gap);
+            const area = layout.find(entry => y >= entry.top && y < entry.top + entry.size + gap);
             if (!area) return null;
-            const { group, top } = area;
+            if (area.serverKey !== dragging.serverKey) return null;
+            const group = area.group;
             const id = group.project.id;
-            const local = y - top;
+            const local = y - area.top;
             if (local < rowHeight || !group.rows.length || group.closed) {
                 if (group.mode === 'manual' && !group.closed && group.rows.length) {
-                    return { id, anchor: group.rows[0].key, placement: 'before' };
+                    return { id, anchor: group.rows[0].key, placement: 'before', serverKey: area.serverKey };
                 }
-                return { id, placement: 'inside' };
+                return { id, placement: 'inside', serverKey: area.serverKey };
             }
-            if (group.mode !== 'manual') return { id, placement: 'inside' };
-            const pos = (local - rowHeight + offset(group)) / chatHeight;
+            if (group.mode !== 'manual') return { id, placement: 'inside', serverKey: area.serverKey };
+            const pos = (local - rowHeight + offset(group)) / rowHeight;
             const index = Math.min(Math.floor(pos), group.rows.length - 1);
             const anchor = group.rows[index].key;
             if (dragging.source === 'chat:' + anchor) return null;
-            return { id, anchor, placement: pos - index < 0.5 ? 'before' : 'after' };
+            return {
+                id, anchor, placement: pos - index < 0.5 ? 'before' : 'after', serverKey: area.serverKey,
+            };
         }
-        function handle(id, entry, name, content) {
+
+        function handle(group, entry, name, content) {
             const folder = !entry;
-            const height = folder ? rowHeight : chatHeight;
-            const source = folder ? 'folder:' + id : 'chat:' + entry.key;
+            const source = folder ? 'folder:' + group.project.id : 'chat:' + entry.key;
             const key = JSON.stringify(source);
-            const manual = folder ? order.projects === 'manual' && id !== inbox : modeFor(order, id) === 'manual';
+            const manual = folder
+                ? order.projects === 'manual' && group.project.id !== inbox
+                : modeFor(order, group.scope) === 'manual';
             if (!manual) {
-                return ui.frame({ w: 24, h: height, center: true }, folder ? [content] : []);
+                return ui.frame({ w: 24, h: rowHeight, center: true }, folder ? [content] : []);
             }
             function move(event) {
                 if (!dragging || dragging.source !== source) return;
@@ -401,21 +458,29 @@ module.exports = desktop.defineWindow(ctx => {
                     dragging.preview = { x, y };
                 }
                 const next = locate(event);
-                if (next === target || (next && target && next.id === target.id && next.anchor === target.anchor && next.placement === target.placement)) {
+                if (next === target || (next && target && next.id === target.id && next.anchor === target.anchor &&
+                    next.placement === target.placement && next.serverKey === target.serverKey)) {
                     if (folder) motion.Fire();
                     return;
                 }
                 target = next;
-                if (folder) animateGap(groups, next);
+                if (folder) animateGap(servers, next);
                 else redraw();
             }
-            const pointer = ui.surface({ key: 'pointer/' + key, label: name, w: 24, h: height, pin: { left: 0, top: 0 },
+            const pointer = ui.surface({ key: 'pointer/' + key, label: name, w: 24, h: rowHeight,
+                pin: { left: 0, top: 0 },
                 onPointerDown: bind(event => {
                     if (event.button !== 'left') return;
-                    const area = layout.find(a => a.group.project.id === id);
+                    const area = layout.find(entry => entry.serverKey === group.serverKey &&
+                        entry.group.project.id === group.project.id);
+                    if (!area) return;
                     const rowIndex = folder ? 0 : area.group.rows.indexOf(entry);
-                    const relative = folder ? 0 : rowHeight + rowIndex * chatHeight - offset(area.group);
-                    dragging = { source, folder, id, top: area.top + relative - (scroll.tree || 0), start: event.y, startX: event.x };
+                    const relative = folder ? 0 : rowHeight + rowIndex * rowHeight - offset(area.group);
+                    dragging = {
+                        source, folder, id: group.project.id, serverKey: group.serverKey,
+                        top: area.top + relative - (scroll.tree || 0),
+                        start: event.y, startX: event.x,
+                    };
                     target = null;
                 }),
                 onPointerMove: bind(move),
@@ -426,12 +491,12 @@ module.exports = desktop.defineWindow(ctx => {
                         : event.cancelled || Math.abs(event.y - dragging.start) < 4 ? null : locate(event);
                     dragging = null;
                     target = null;
-                    if (folder) animateGap(groups, null);
+                    if (folder) animateGap(servers, null);
                     redraw();
-                    if (hit) data.drop(groups, source, hit.id, hit.anchor, hit.placement);
+                    if (hit) data.drop(servers, source, hit.id, hit.anchor, hit.placement, hit.serverKey);
                 }),
             });
-            return ui.frame({ key, w: 24, h: height, center: true, cursor: 'grab', help: text('drag') }, [content, pointer]);
+            return ui.frame({ key, w: 24, h: rowHeight, center: true, cursor: 'grab', help: text('drag') }, [content, pointer]);
         }
 
         function marker(children) {
@@ -440,120 +505,148 @@ module.exports = desktop.defineWindow(ctx => {
             else pin.bottom = 0;
             children.push(ui.box({ key: 'insert', pin, h: 2, radius: 1, fill: 'text-base' }));
         }
+
         function destination(id, entry, children) {
             const key = entry ? 'row/' + JSON.stringify(entry.key) : 'header/' + id;
             if (target && !target.folder && target.placement !== 'inside' && target.anchor != null &&
                 target.id === id && target.anchor === (entry && entry.key)) {
                 marker(children);
             }
-            return ui.frame({ key, w: 'full', h: entry ? chatHeight : rowHeight }, children);
+            return ui.frame({ key, w: 'full', h: rowHeight }, children);
         }
 
-        function chatLine(entry, parent) {
+        function chatLine(entry, group) {
             const { chat, signal: state, active } = entry;
             const name = chat.title || text('untitled');
             const id = JSON.stringify(entry.key);
             const label = state === 'idle' ? name : name + ' · ' + text(state);
-            const when = chat.updated || chat.created || 0;
-            const age = shortAge(now, when);
-            const hostKey = host(chat);
-            const serverText = serverNames[hostKey] || hostKey;
-            const metaColor = active ? 'text-muted' : 'text-faint';
             const titleColor = active ? 'text-strong' : state === 'unread' ? 'text-muted' : 'text-faint';
-            const line1Parts = [ui.text(name, Object.assign({}, type, {
-                help: label, color: titleColor,
+            const parts = [ui.text(name, Object.assign({}, type, {
+                key: 'title', help: label, color: titleColor,
             }))];
             if (state !== 'idle') {
-                line1Parts.push(ui.frame({ key: 'status/' + id, w: 16, h: 16, center: true, shrink: false }, [
-                    indicator(state, text(state)),
+                parts.push(ui.frame({ key: 'status/' + id, w: 16, h: 16, center: true, shrink: false }, [
+                    indicator(state, text(state), 'chat/' + id),
                 ]));
+            } else {
+                const age = shortAge(now, chat.updated || chat.created || 0);
+                if (age) {
+                    parts.push(ui.text(age, Object.assign({}, meta, {
+                        key: 'time', color: active ? 'text-muted' : 'text-faint', tabular: true, shrink: false,
+                    })));
+                }
             }
-            const line2Parts = [];
-            if (serverText) {
-                line2Parts.push(ui.text(serverText, Object.assign({}, meta, {
-                    key: 'server', color: metaColor, grow: 1, shrink: true, minW: 0, fadeOut: true, help: serverText,
-                })));
-            }
-            if (age) {
-                line2Parts.push(ui.text(age, Object.assign({}, meta, {
-                    key: 'time', color: metaColor, tabular: true, shrink: false,
-                })));
-            }
-            const lines = ui.frame({
-                key: 'chat-main/' + id, direction: 'col', grow: 1, shrink: true, minW: 0, h: chatHeight,
-                pt: 6, pb: 6, gap: 3, pr: 8, role: 'button', label,
-                onPress: bind(() => menu.visit(chat)),
-            }, [
-                ui.row({ key: 'line1', w: 'full', h: 16, gap: 6, align: 'center' }, line1Parts),
-                ui.row({ key: 'line2', w: 'full', h: 16, gap: 8, align: 'center' }, line2Parts),
-            ]);
-            return destination(parent, entry, [ui.frame(Object.assign({}, button, {
-                key: 'chat/' + id, role: 'group', label, px: 0, pl: 8, gap: 0, h: chatHeight, selected: active,
-                onContextMenu: bind(event => menu.chatMenu(event, entry, parent)),
-            }), [handle(parent, entry, name, grip()), lines])]);
+            const line = ui.frame({
+                direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight,
+                role: 'button', label, pr: 8, gap: 6, onPress: bind(() => menu.visit(chat)),
+            }, parts);
+            return destination(group.project.id, entry, [ui.frame(Object.assign({}, button, {
+                key: 'chat/' + id, role: 'group', label, px: 0, pl: 8, gap: 0, h: rowHeight, selected: active,
+                onContextMenu: bind(event => menu.chatMenu(event, entry, group)),
+            }), [handle(group, entry, name, grip()), line])]);
         }
 
-        const lifted = dragging && dragging.preview && groups.find(g => g.project.id === dragging.id);
         function section(group) {
             const { project, rows, closed } = group;
             const id = project.id;
             const folder = ui.icon('folder', { size: 16, color: 'icon-weak' });
             const header = [ui.text(project.name, Object.assign({}, type, { color: 'text-muted', help: project.name }))];
-            if (closed && group.signal !== 'idle') header.push(indicator(group.signal, text(group.signal)));
+            if (closed && group.signal !== 'idle') {
+                header.push(indicator(group.signal, text(group.signal), 'group/' + groupKey(group)));
+            }
             const props = Object.assign({}, button, {
-                key: 'project/' + id, role: 'group', px: 0, pl: 4, gap: 4,
-                opacity: lifted === group ? 0.18 : 1,
+                key: 'project/' + groupKey(group), role: 'group', px: 0, pl: 4, gap: 4,
+                opacity: dragging && dragging.id === id ? 0.18 : 1,
             });
-            if (lifted) delete props.hover;
-            if (target && !target.folder && target.id === id && target.placement === 'inside') {
+            if (dragging && dragging.id === id) delete props.hover;
+            if (target && !target.folder && target.id === id && target.serverKey === group.serverKey &&
+                target.placement === 'inside') {
                 props.fill = 'surface-hover';
             }
-            props.onContextMenu = bind(event => menu.projectMenu(event, group, groups));
+            props.onContextMenu = bind(event => menu.projectMenu(event, group, servers));
             const toggle = ui.frame({ direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight, pr: 8,
                 role: 'button', label: project.name + ' · ' + text(closed ? 'expand' : 'collapse'),
                 onPress: bind(() => data.toggle(group)),
             }, header);
-            const icon = handle(id, null, project.name, folder);
+            const icon = handle(group, null, project.name, folder);
             const controls = [icon, toggle];
-            if (id !== inbox && !lifted) {
+            if (id !== inbox) {
                 const label = text('newChat') + ' · ' + project.name;
                 controls.push(ui.frame({ revealOnHover: true, pr: 4, shrink: false }, [
-                    ui.iconButton({ key: 'new-chat/' + id, icon: 'plus', variant: 'ghost', size: 'small',
+                    ui.iconButton({ key: 'new-chat/' + groupKey(group), icon: 'plus', variant: 'ghost', size: 'small',
                         label, help: label, onPress: bind(() => menu.newChat(group)) }),
                 ]));
             }
             const contents = [destination(id, null, [ui.frame(props, controls)])];
             if (!closed) {
                 if (!rows.length) {
-                    contents.push(ui.text(text('empty'), { key: 'empty/' + id, pl: 32, size: 12, color: 'text-muted', h: rowHeight, py: 4 }));
+                    contents.push(ui.text(text('empty'), { key: 'empty/' + groupKey(group), pl: 32, size: 12,
+                        color: 'text-muted', h: rowHeight, py: 4 }));
                 }
                 if (rows.length <= limit) {
-                    for (const item of rows) contents.push(chatLine(item, id));
+                    for (const item of rows) contents.push(chatLine(item, group));
                 } else {
                     const selected = rows.findIndex(item => item.active);
                     contents.push(ui.virtualList({
-                        key: 'stream/' + id, w: 'full', h: limit * chatHeight, shrink: false,
-                        estimatedRowHeight: chatHeight, count: rows.length, version,
-                        onScroll: bind(event => { scroll[id] = event.y; }),
-                        rowKey: i => JSON.stringify(rows[i].key), renderRow: i => chatLine(rows[i], id),
+                        key: 'stream/' + groupKey(group), w: 'full', h: limit * rowHeight, shrink: false,
+                        estimatedRowHeight: rowHeight, count: rows.length, version,
+                        onScroll: bind(event => { scroll[group.scope] = event.y; }),
+                        rowKey: i => JSON.stringify(rows[i].key), renderRow: i => chatLine(rows[i], group),
                         scrollToIndex: selected < 0 ? undefined : selected,
                     }));
                 }
             }
-            return ui.col({ key: 'group/' + id, w: 'full', offset: { x: 0, y: offsets[id] || 0 } }, contents);
+            return ui.col({ key: 'group/' + groupKey(group), w: 'full', offset: { x: 0, y: offsets[id] || 0 } }, contents);
         }
-        const treeItems = groups.length ? groups.map(section) : [
-            ui.text(text('empty'), { key: 'empty-projects', pl: 8, size: 12, color: 'text-muted', h: rowHeight }),
-        ];
-        const children = [heading,
-            ui.col({ key: 'tree', scrollY: true, gap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
-                onScroll: bind(event => { scroll.tree = event.y; }) }, treeItems),
-        ];
-        // Keep the captured surface stationary. Only the floating heading follows the pointer.
+
+        function serverHeader(node) {
+            const label = node.name + ' · ' + text(node.closed ? 'expand' : 'collapse');
+            const header = [ui.icon('server', { key: 'server-icon/' + node.key, size: 16, color: 'icon-weak' })];
+            header.push(ui.text(node.name, Object.assign({}, type, { key: 'server-name/' + node.key, color: 'text-muted', help: node.name })));
+            if (node.closed && node.signal !== 'idle') {
+                header.push(indicator(node.signal, text(node.signal), 'server/' + node.key));
+            }
+            const toggle = ui.frame({ direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight,
+                pl: 8, gap: 6, role: 'button', label, onPress: bind(() => data.toggleServer(node)),
+            }, header);
+            const labelText = text('newProject') + ' · ' + node.name;
+            const controls = [toggle, ui.frame({ revealOnHover: true, pr: 4, shrink: false }, [
+                ui.iconButton({ key: 'new-project/' + node.key, icon: 'plus', variant: 'ghost', size: 'small',
+                    label: labelText, help: labelText, onPress: bind(() => menu.create(node.key)) }),
+            ])];
+            return ui.frame({ key: 'server-row/' + node.key, direction: 'row', align: 'center', h: rowHeight,
+                w: 'full', gap: 0, hoverGroup: true }, controls);
+        }
+
+        const children = [heading];
+        if (!servers.length) {
+            children.push(ui.col({ key: 'tree', scrollY: true, gap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
+                onScroll: bind(event => { scroll.tree = event.y; }) }, [
+                ui.text(text('empty'), { key: 'empty-projects', pl: 8, size: 12, color: 'text-muted', h: rowHeight }),
+            ]));
+        } else {
+            const serverNodes = servers.map(node => ui.col({ key: 'server/' + node.key, w: 'full' }, [
+                serverHeader(node),
+                node.closed ? ui.frame({ key: 'server-closed/' + node.key, w: 'full', h: 0 }) :
+                    ui.col({ key: 'server-projects/' + node.key, w: 'full', pl: 12, gap }, node.projects.map(section)),
+            ]));
+            children.push(ui.col({ key: 'tree', scrollY: true, gap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
+                onScroll: bind(event => { scroll.tree = event.y; }) }, serverNodes));
+        }
+
+        const lifted = dragging && dragging.preview ? data.all().find(project => project.id === dragging.id) : null;
         if (lifted) {
+            let liftedSignal = 'idle';
+            for (const node of servers) {
+                for (const group of node.projects) {
+                    if (group.project.id === lifted.id) liftedSignal = group.signal;
+                }
+            }
             const preview = [ui.icon('folder', { size: 16, color: 'icon-weak' }),
-                ui.text(lifted.project.name, Object.assign({}, type, { color: 'text-muted' }))];
-            if (lifted.signal !== 'idle') preview.push(indicator(lifted.signal, text(lifted.signal)));
+                ui.text(lifted.name, Object.assign({}, type, { color: 'text-muted' }))];
+            if (liftedSignal !== 'idle') {
+                preview.push(indicator(liftedSignal, text(liftedSignal), 'lifted/' + lifted.id));
+            }
             children.push(ui.frame({ key: 'moving-project', direction: 'row', align: 'center',
                 pin: { top: rowHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,
                 h: rowHeight, px: 8, gap: 8, cursor: 'grabbing',
@@ -563,5 +656,5 @@ module.exports = desktop.defineWindow(ctx => {
     }
 
     ctx.AddSlot({ id: 'navigator', at: 'sidebar.section', order: 20, render });
-    ctx.AddCommand({ id: 'create', title: text('create'), group: text('projects'), run: menu.create });
+    ctx.AddCommand({ id: 'create', title: text('create'), group: text('projects'), run: () => menu.create() });
 });

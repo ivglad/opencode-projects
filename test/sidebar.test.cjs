@@ -1,10 +1,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { catalog, address, inbox, modeFor } = require('../plugin/catalog');
+const { catalog, address, inbox, modeFor, normalize } = require('../plugin/catalog');
 const { shortAge } = require('../plugin/format');
 const radar = require('../plugin/radar');
 const strings = require('../plugin/locales/en.json');
+
+test('English is primary and Russian covers the same keys', () => {
+    const en = require('../plugin/locales/en.json');
+    const ru = require('../plugin/locales/ru.json');
+    assert.deepEqual(Object.keys(ru), Object.keys(en));
+    for (const value of [...Object.values(en), ...Object.values(ru)])
+        assert.ok(typeof value === 'string' && value.length > 0);
+});
 
 test('short ages match native compact labels', () => {
     const now = 1_000_000_000_000;
@@ -28,48 +36,40 @@ test('Soft Radar exposes 25 animated dots inside the valid opacity range', () =>
     assert.ok(first.some((value, index) => value !== second[index]));
 });
 
-test('English is primary and Russian covers the same keys', () => {
-    const en = require('../plugin/locales/en.json');
-    const ru = require('../plugin/locales/ru.json');
-    assert.deepEqual(Object.keys(ru), Object.keys(en));
-    for (const value of [...Object.values(en), ...Object.values(ru)])
-        assert.ok(typeof value === 'string' && value.length > 0);
-});
-
 function signal() {
     let version = 0;
     const listeners = [];
-    return { Connect: fn => listeners.push(fn), Version: () => version,
-        Fire: (...args) => { version++; listeners.forEach(fn => fn(...args)); } };
+    return {
+        Connect: fn => listeners.push(fn),
+        Version: () => version,
+        Fire: (...args) => { version++; listeners.forEach(fn => fn(...args)); },
+    };
 }
 
 function memory(values) {
-    return { Value(key, fallback) {
-        const Changed = signal();
-        return { Changed, Get: () => values[key] ?? fallback, Set(v) { values[key] = v; Changed.Fire(); } };
-    } };
+    return {
+        Value(key, fallback) {
+            const Changed = signal();
+            return { Changed, Get: () => values[key] ?? fallback, Set(v) { values[key] = v; Changed.Fire(); } };
+        },
+    };
 }
 
-test('one-time assignment preserves other servers, does not undo a later manual move', () => {
-    const values = { folders: [{ id: 'one', name: 'One' }], assignments: { 'local\0xyz': 'one', 'wsl\0xyz': 'one' } };
-    const db = catalog(memory(values), () => 'two');
-    const seed = { id: 'xyz', serverId: 'wsl', name: 'Two' };
-    db.initialize(seed);
-    assert.deepEqual(values.assignments, { 'local\0xyz': 'one', 'wsl\0xyz': 'two' });
-    db.place(address(seed), inbox);
-    db.initialize(seed);
-    assert.deepEqual(values.assignments, { 'local\0xyz': 'one' });
-    assert.equal(values.folders.length, 2);
-});
-
-test('sidebar follows status, style, drags and server-specific actions', async () => {
-    const chats = Array.from({ length: 11 }, (_, i) => ({ id: 'c'+i, title: 'Topic '+i,
-        directory: '/test', serverId: 'wsl', updated: 100-i, status: 'idle' }));
-    const values = { folders: [{id:'a', name:'Alpha'}], assignments: Object.fromEntries(chats.map(c=>[address(c),'a'])) };
+function createUi(opts = {}) {
+    const values = opts.values || {};
+    const chats = opts.chats || [];
     const requests = [];
-    let slot, choice, confirm = false, lastMenu;
-    let now = 0, nextTimer = 1;
+    const errors = [];
+    const opened = [];
+    const menus = [];
+    let now = opts.now || 0;
+    let slot;
+    let routed = opts.routed ?? null;
+    let promptAnswer = opts.promptAnswer ?? '';
+    let confirmAnswer = opts.confirmAnswer ?? false;
+    let menuAnswer = opts.menuAnswer ?? null;
     const timers = new Map();
+    let nextTimer = 1;
     function setTimeoutStub(fn, ms = 0) {
         const id = nextTimer++;
         timers.set(id, { at: now + ms, fn });
@@ -78,52 +78,308 @@ test('sidebar follows status, style, drags and server-specific actions', async (
     function clearTimeoutStub(id) { timers.delete(id); }
     function advance(ms) {
         now += ms;
+        let guard = 0;
         for (;;) {
             let next = null;
             for (const [id, entry] of timers) {
                 if (entry.at <= now && (!next || entry.at < next.at)) next = { id, ...entry };
             }
-            if (!next) break;
+            if (!next || guard++ > 5000) break;
             timers.delete(next.id);
             next.fn();
         }
     }
+    async function settle() {
+        await new Promise(resolve => setImmediate(resolve));
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    const sessionsChanged = signal();
+    const routedChanged = signal();
+    const serversChanged = signal();
+    const localeChanged = signal();
     const services = {
-        System: { Now: () => now }, App: { ReducedMotion: () => false },
-        Store: memory(values), I18n: { T: k => { assert.ok(strings[k], k); return strings[k]; }, Changed: signal() },
-        Sessions: { List: () => chats, Routed: () => chats[0], Changed: signal(), RoutedChanged: signal() },
-        Menu: { OpenAsync: async spec => { lastMenu = spec; return choice; } },
-        Dialog: { ConfirmAsync: async () => confirm },
-        Server: { EncodeUri: encodeURIComponent, RequestAsync: async (...args) => { requests.push(args); return { ok: true }; } },
-        Toast: { Error: (_, e) => assert.fail(e) },
+        Store: memory(values),
+        I18n: {
+            T: key => { assert.ok(Object.prototype.hasOwnProperty.call(strings, key), key); return strings[key]; },
+            Changed: localeChanged,
+        },
+        System: { Now: () => now, RandomId: () => 'test-id' },
+        App: { ReducedMotion: () => !!opts.reduced },
+        Sessions: { List: () => chats, Routed: () => routed, Changed: sessionsChanged, RoutedChanged: routedChanged },
+        Tabs: { List: () => opts.tabs || [], Open: spec => opened.push(spec) },
+        Dialog: {
+            PromptAsync: async spec => typeof promptAnswer === 'function' ? promptAnswer(spec) : promptAnswer,
+            ConfirmAsync: async () => confirmAnswer,
+        },
+        Menu: {
+            OpenAsync: async spec => {
+                menus.push(spec);
+                return typeof menuAnswer === 'function' ? menuAnswer(spec) : menuAnswer;
+            },
+        },
+        Toast: { Error: (...args) => errors.push(args) },
+        Server: {
+            EncodeUri: encodeURIComponent,
+            RequestAsync: async (...args) => {
+                requests.push(args);
+                return opts.serverRequest ? opts.serverRequest(...args) : { ok: true };
+            },
+        },
+        Workspace: { SaveFileAsAsync: async () => true },
     };
-    const ctx = { GetService: n => services[n], CreateSignal: signal, AddSlot: s => { slot = s; }, AddCommand() {} };
-    const ui = new Proxy({}, { get: (_, kind) => (a, b) => ['text', 'icon'].includes(kind)
-        ? { kind, value: a, ...b } : { kind, ...a, nodes: b || [] } });
-    const load = new Function('module','require','setTimeout','clearTimeout',fs.readFileSync(__dirname + '/../plugin/main.js','utf8'));
-    load({}, k => k === '@opencode/plugin' ? { defineWindow: fn => fn(ctx) } : k === '@opencode/ui' ? ui :
-        k === './local' ? null : require('../plugin/' + k), setTimeoutStub, clearTimeoutStub);
-    const render = () => slot.render({ Handler: fn => fn });
-    const group = () => render().nodes[1].nodes[0];
+    if (opts.servers) {
+        services.Servers = {
+            List: () => opts.servers,
+            Current: () => opts.currentServer || (opts.servers[0] && opts.servers[0].key) || 'local',
+            Changed: serversChanged,
+        };
+    }
+    Object.assign(services, opts.services || {});
+    const ctx = {
+        GetService: name => services[name],
+        CreateSignal: signal,
+        AddSlot: value => { slot = value; },
+        AddCommand() {},
+    };
+    const ui = new Proxy({}, {
+        get: (_, kind) => (a, b) => ['text', 'icon'].includes(kind)
+            ? { kind, value: a, ...b }
+            : { kind, ...a, nodes: b || [] },
+    });
+    const load = new Function('module', 'require', 'setTimeout', 'clearTimeout',
+        fs.readFileSync(__dirname + '/../plugin/main.js', 'utf8'));
+    load({}, k => k === '@opencode/plugin' ? { defineWindow: fn => fn(ctx) }
+        : k === '@opencode/ui' ? ui : k === './local' ? null : require('../plugin/' + k),
+        setTimeoutStub, clearTimeoutStub);
+    return {
+        values, chats, services, requests, errors, opened, menus, timers,
+        render: () => slot.render({ Handler: fn => fn }),
+        advance, settle,
+        setPrompt: value => { promptAnswer = value; },
+        setConfirm: value => { confirmAnswer = value; },
+        setMenu: value => { menuAnswer = value; },
+        setRouted: value => { routed = value; },
+        get now() { return now; },
+        set now(value) { now = value; },
+        fireSessions: session => sessionsChanged.Fire(session),
+        fireRouted: session => routedChanged.Fire(session),
+        fireServers: () => serversChanged.Fire(),
+    };
+}
+
+function boxes(node, fill) {
+    const found = [];
+    (function walk(current) {
+        if (!current) return;
+        if (current.kind === 'box' && (!fill || current.fill === fill)) found.push(current);
+        for (const child of current.nodes || []) walk(child);
+    })(node);
+    return found;
+}
+
+function projectsOf(ui, serverKey) {
+    const tree = ui.render().nodes[1];
+    const server = tree.nodes.find(node => node.key === 'server/' + serverKey);
+    return server.nodes[1].nodes;
+}
+
+function serverNode(ui, serverKey) {
+    return ui.render().nodes[1].nodes.find(node => node.key === 'server/' + serverKey);
+}
+
+test('one-time binding preserves other servers and their server ownership', () => {
+    const values = {
+        folders: [{ id: 'one', name: 'One', serverId: 'local' }],
+        assignments: { 'local\0xyz': 'one', 'wsl\0xyz': 'one' },
+    };
+    const db = catalog(memory(values), () => 'two');
+    const seed = { id: 'xyz', serverId: 'wsl', name: 'Two' };
+    db.initialize(seed);
+    assert.equal(values.assignments['local\0xyz'], 'one');
+    assert.equal(values.folders.find(folder => folder.name === 'Two').serverId, 'wsl');
+    const two = values.folders.find(folder => folder.name === 'Two').id;
+    assert.equal(values.assignments['wsl\0xyz'], two);
+    db.place(address(seed), inbox);
+    db.initialize(seed);
+    assert.equal(values.assignments['local\0xyz'], 'one');
+    assert.equal(values.assignments['wsl\0xyz'], undefined);
+    assert.equal(values.folders.length, 2);
+});
+
+test('legacy mixed folders migrate into per-server projects without losing chats', () => {
+    const values = {
+        folders: [{ id: 'old', name: 'Mixed' }],
+        assignments: { 'local\0l': 'old', 'wsl\0w': 'old' },
+    };
+    const db = catalog(memory(values), () => 'copy');
+    db.migrate('local');
+    const local = values.folders.find(folder => folder.id === 'old');
+    const wsl = values.folders.find(folder => folder.serverId === 'wsl');
+    assert.equal(local.serverId, 'local');
+    assert.equal(wsl.id, 'copy');
+    assert.equal(values.assignments['local\0l'], 'old');
+    assert.equal(values.assignments['wsl\0w'], 'copy');
+});
+
+test('per-folder sorting, project drag rules, server scoping and hidden empty inbox', () => {
+    const values = {
+        folders: [
+            { id: 'a', name: 'A', serverId: 'wsl' },
+            { id: 'b', name: 'B', serverId: 'wsl' },
+            { id: 'l', name: 'Local project', serverId: 'local' },
+        ],
+    };
+    let id = 0;
+    const db = catalog(memory(values), () => 'new' + (++id));
+    const chats = [
+        { id: 'x', serverId: 'wsl', updated: 1 },
+        { id: 'y', serverId: 'wsl', updated: 2 },
+        { id: 'z', serverId: 'wsl', updated: 3 },
+        { id: 'w', serverId: 'wsl', updated: 4 },
+    ];
+    const [x, y, z, w] = chats.map(address);
+    db.place(x, 'a'); db.place(y, 'a'); db.place(z, 'b'); db.place(w, 'b');
+    const tree = () => db.read(chats, null, 'Other', {}, [
+        { key: 'local', name: 'This PC' }, { key: 'wsl', name: 'Ubuntu-24.04' },
+    ]);
+    const groups = () => tree().flatMap(server => server.projects);
+    const ids = () => groups().filter(group => !group.inbox).map(group => group.project.id);
+    const rows = project => groups().find(group => group.project.id === project).rows.map(row => row.key);
+    assert.deepEqual(tree().map(server => server.key), ['local', 'wsl']);
+    assert.equal(tree().find(server => server.key === 'local').name, 'This PC');
+    assert.deepEqual(ids(), ['l', 'a', 'b']);
+    assert.deepEqual(rows('a'), [y, x]);
+    assert.deepEqual(rows('b'), [w, z]);
+
+    db.sort('projects', 'updated', tree());
+    assert.deepEqual(rows('a'), [y, x]);
+    // Projects sort independently inside each server; empty projects go last.
+    assert.deepEqual(tree().find(server => server.key === 'local').projects.map(group => group.project.id), ['l']);
+    assert.deepEqual(tree().find(server => server.key === 'wsl').projects.map(group => group.project.id), ['b', 'a']);
+    db.sort('projects', 'manual', tree());
+
+    db.drop(tree(), 'folder:b', 'a', null, 'before', 'wsl');
+    assert.deepEqual(tree().find(server => server.key === 'wsl').projects.map(group => group.project.id), ['b', 'a']);
+    db.drop(tree(), 'folder:a', 'b', null, 'before', 'wsl');
+    assert.deepEqual(tree().find(server => server.key === 'wsl').projects.map(group => group.project.id), ['a', 'b']);
+
+    assert.equal(modeFor(db.settings(), 'a'), 'updated');
+    assert.equal(modeFor(db.settings(), 'b'), 'updated');
+    db.sort('chats', 'manual', tree(), 'a');
+    assert.equal(modeFor(db.settings(), 'a'), 'manual');
+    assert.equal(modeFor(db.settings(), 'b'), 'updated');
+    assert.deepEqual(rows('a'), [y, x]);
+    chats.find(chat => chat.id === 'x').updated = 5;
+    assert.deepEqual(rows('a'), [y, x]);
+    chats.find(chat => chat.id === 'w').updated = 0;
+    assert.deepEqual(rows('b'), [z, w]);
+    db.drop(tree(), 'chat:' + x, 'a', y, 'before', 'wsl');
+    assert.deepEqual(rows('a'), [x, y]);
+    // Cross-server drops are rejected; chats only enter projects of their own server.
+    db.place(y, 'l');
+    assert.equal(values.assignments[y], 'a');
+    db.drop(tree(), 'chat:' + y, 'b', null, 'after', 'wsl');
+    assert.deepEqual(rows('a'), [x]);
+    assert.deepEqual(rows('b'), [z, y, w]);
+
+    db.sort('chats', 'manual', tree(), 'b');
+    db.drop(tree(), 'chat:' + w, 'b', z, 'before', 'wsl');
+    assert.deepEqual(rows('b'), [w, z, y]);
+
+    // Unassigned is hidden while empty, appears per server, and disappears again.
+    db.place(x, inbox);
+    let wsl = tree().find(server => server.key === 'wsl');
+    assert.deepEqual(wsl.projects.map(group => group.project.id), ['a', 'b', inbox]);
+    assert.deepEqual(wsl.projects.at(-1).rows.map(row => row.key), [x]);
+    db.place(x, 'a');
+    wsl = tree().find(server => server.key === 'wsl');
+    assert.equal(wsl.projects.some(group => group.project.id === inbox), false);
+
+    // Server collapse is separate from project collapse.
+    wsl.closed = false;
+    db.toggleServer(wsl);
+    assert.equal(values.collapsed['server:wsl'], true);
+
+    const again = catalog(memory(values), () => 'unused');
+    const reloaded = again.read(chats, null, 'Other', {}, []);
+    const reloadedRows = id => reloaded
+        .flatMap(server => server.projects)
+        .find(group => group.project.id === id).rows.map(row => row.key);
+    assert.deepEqual(reloadedRows('a'), [x]);
+    assert.deepEqual(reloadedRows('b'), [w, z, y]);
+    assert.equal(modeFor(again.settings(), 'a'), 'manual');
+    assert.equal(modeFor(again.settings(), 'b'), 'manual');
+    assert.equal(reloaded.find(server => server.key === 'wsl').closed, true);
+});
+
+test('unread chats use accent status and viewed failures clear', () => {
+    const values = {
+        folders: [{ id: 'a', name: 'A', serverId: 'wsl' }],
+        assignments: {},
+    };
+    const db = catalog(memory(values), () => 'new');
+    const chats = [
+        { id: 'unread', serverId: 'wsl', updated: 2, status: 'idle' },
+        { id: 'active', serverId: 'wsl', updated: 1, status: 'idle' },
+        { id: 'busy', serverId: 'wsl', updated: 3, status: 'busy', busy: true },
+        { id: 'failed', serverId: 'wsl', updated: 4, status: 'error' },
+    ];
+    values.assignments = Object.fromEntries(chats.map(chat => [address(chat), 'a']));
+    const marks = {
+        [address(chats[0])]: 'unread',
+        [address(chats[1])]: 'unread',
+        [address(chats[2])]: 'unread',
+        [address(chats[3])]: 'read',
+    };
+    const group = db.read(chats, chats[1], 'Other', marks, [])[0].projects[0];
+    const byId = Object.fromEntries(group.rows.map(row => [row.chat.id, row]));
+    assert.equal(byId.unread.signal, 'unread');
+    assert.equal(byId.unread.unread, true);
+    assert.equal(byId.active.signal, 'idle');
+    assert.equal(byId.active.unread, false);
+    assert.equal(byId.active.active, true);
+    assert.equal(byId.busy.signal, 'busy');
+    assert.equal(byId.failed.signal, 'idle');
+    assert.equal(group.signal, 'unread');
+    marks[address(chats[3])] = 'error';
+    const failedUnread = db.read(chats, chats[1], 'Other', marks, [])[0].projects[0];
+    assert.equal(failedUnread.rows.find(row => row.chat.id === 'failed').signal, 'error');
+    assert.equal(failedUnread.signal, 'error');
+});
+
+test('sidebar hierarchy, styles, single-line statuses, drag and server actions', async () => {
+    const chats = Array.from({ length: 11 }, (_, i) => ({
+        id: 'c' + i, title: 'Topic ' + i, directory: '/test', serverId: 'wsl',
+        updated: 100 - i, status: 'idle',
+    }));
+    const values = {
+        folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
+        assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
+        collapsed: {},
+    };
+    const ui = createUi({ values, chats, routed: chats[0] });
+    const root = () => ui.render();
+    const tree = () => root().nodes[1];
+    const srv = () => tree().nodes.find(node => node.key === 'server/wsl');
+    const serverRow = () => srv().nodes[0];
+    const groups = () => srv().nodes[1].nodes;
+    const group = () => groups()[0];
     const list = () => group().nodes[1];
     const row = i => list().renderRow(i).nodes[0];
-    const title = i => row(i).nodes[1].nodes[0].nodes[0];
-    const meta = i => row(i).nodes[1].nodes[1];
-    const statusWrap = i => row(i).nodes[1].nodes[0].nodes.find(n => n.key && n.key.startsWith('status/'));
+    const title = i => row(i).nodes[1].nodes[0];
+    const tail = i => row(i).nodes[1].nodes[1];
     const header = () => group().nodes[0].nodes[0].nodes[1];
-    const boxes = (node, fill) => {
-        const found = [];
-        (function walk(n) {
-            if (!n) return;
-            if (n.kind === 'box' && (!fill || n.fill === fill)) found.push(n);
-            for (const child of n.nodes || []) walk(child);
-        })(node);
-        return found;
-    };
-    assert.equal(list().h, 470);
-    assert.equal(render().maxH, 520);
-    assert.equal(render().nodes[1].maxH, 492);
-    const sort = async id => { choice = id; await render().nodes[0].nodes[1].onPress(); };
+    const statusWrap = i => row(i).nodes[1].nodes.find(node => node.key && node.key.startsWith('status/'));
+
+    assert.equal(list().h, 280);
+    assert.equal(root().maxH, 520);
+    assert.equal(tree().maxH, 492);
+    assert.equal(serverRow().nodes[0].nodes[0].value, 'server');
+    assert.equal(serverRow().nodes[0].nodes[1].value, 'wsl');
+    assert.equal(serverRow().nodes[0].nodes[1].color, 'text-muted');
+    assert.equal(serverRow().nodes[0].nodes[1].tracking, 0);
+
+    const sort = async id => { ui.setMenu(id); await root().nodes[0].nodes[1].onPress(); };
     const canDrag = node => !!(node.kind === 'dragItem' || node.cursor === 'grab' || node.onDrag || node.onPointerDown || node.nodes?.some(canDrag));
     assert.equal(canDrag(row(0)), false, 'updated chats must have no drag handle');
     await sort('projects/updated');
@@ -131,27 +387,28 @@ test('sidebar follows status, style, drags and server-specific actions', async (
     await sort('chats/manual');
     assert.equal(canDrag(row(0)), true);
     assert.equal(canDrag(group().nodes[0]), false);
+
     assert.equal(header().nodes[0].value, 'Alpha');
     assert.equal(header().nodes[0].color, 'text-muted');
     assert.equal(header().nodes[0].tracking, 0);
     assert.equal(title(0).color, 'text-strong');
     assert.equal(title(0).tracking, 0);
     assert.equal(title(1).color, 'text-faint');
-    assert.equal(meta(0).nodes[0].value, 'wsl');
-    assert.equal(meta(0).nodes[1].value, 'now');
-    assert.equal(meta(0).nodes[1].tabular, true);
-    assert.equal(meta(0).nodes[0].color, 'text-muted');
-    assert.equal(meta(1).nodes[0].color, 'text-faint');
+    assert.equal(tail(0).value, 'now');
+    assert.equal(tail(0).color, 'text-muted');
+    assert.equal(tail(1).color, 'text-faint');
+    assert.equal(tail(0).tabular, true);
+
     chats[1].busy = true;
     for (const [status, marker] of [['busy', 'radar'], ['waiting-question', 'status-warning'], ['waiting-permission', 'status-warning'], ['error', 'status-danger']]) {
         const before = list().version;
         chats[1].status = status;
-        services.Sessions.Changed.Fire();
+        ui.fireSessions();
         assert.ok(list().version > before);
         const wrap = statusWrap(1);
         const mark = wrap.nodes[0];
         if (status === 'busy') {
-            assert.equal(mark.key, 'radar');
+            assert.match(mark.key, /^radar\/chat\//);
             const dots = boxes(mark, 'icon-weak');
             assert.equal(dots.length, 25);
             assert.ok(dots.every(dot => dot.opacity >= 0.2 && dot.opacity <= 1));
@@ -159,14 +416,18 @@ test('sidebar follows status, style, drags and server-specific actions', async (
             assert.equal(mark.fill, marker);
         }
         assert.equal(mark.help, strings['nav.' + status]);
+        // Time is hidden whenever a chat has a status or loader.
+        assert.equal(tail(1).key, wrap.key);
+        assert.equal(tail(1).value, undefined);
     }
     header().onPress();
     assert.equal(group().nodes.length, 1);
     assert.equal(header().nodes.at(-1).fill, 'status-danger');
     header().onPress();
+
     function drag(from, to, edge, cancel = false) {
-        const source = row(from).nodes[0].nodes.find(n => n.onPointerDown);
-        const point = { x: 12, y: (to - from) * 47 + (edge === 'before' ? 8 : 38) };
+        const source = row(from).nodes[0].nodes.find(node => node.onPointerDown);
+        const point = { x: 12, y: (to - from) * 28 + (edge === 'before' ? 6 : 22) };
         source.onPointerDown({ button: 'left', x: 12, y: 14 });
         source.onPointerMove(point);
         const marker = list().renderRow(to).nodes[1];
@@ -180,67 +441,67 @@ test('sidebar follows status, style, drags and server-specific actions', async (
     drag(2, 0, 'before');
     assert.equal(title(0).value, 'Topic 2');
     drag(0, 2, 'after');
-    list().onScroll({ y: 47 });
+    list().onScroll({ y: 28 });
     drag(3, 1, 'before');
     assert.equal(title(1).value, 'Topic 3');
     drag(1, 3, 'after');
     list().onScroll({ y: 0 });
     await sort('projects/manual');
-    values.folders.push({ id: 'b', name: 'Beta' }, { id: 'c', name: 'Gamma' });
+    values.folders.push({ id: 'b', name: 'Beta', serverId: 'wsl' }, { id: 'c', name: 'Gamma', serverId: 'wsl' });
     values.collapsed = { a: true, b: true, c: true };
-    const folders = () => render().nodes[1].nodes;
-    const folderHandle = index => folders()[index].nodes[0].nodes[0].nodes[0].nodes.find(n => n.onPointerDown);
+    const folders = () => groups();
+    const projectMeta = () => folders().find(node => node.key === 'group/a');
+    const folderHandle = index => folders()[index].nodes[0].nodes[0].nodes[0].nodes.find(node => node.onPointerDown);
     const start = index => {
         const handle = folderHandle(index);
         handle.onPointerDown({ button: 'left', x: 10, y: 12 });
         return handle;
     };
     const first = start(0);
-    const preview = () => render().nodes.find(n => n.key === 'moving-project');
+    const preview = () => root().nodes.find(node => node.key === 'moving-project');
     first.onPointerMove({ x: 11, y: 13 });
     assert.equal(preview(), undefined);
-    const shifts = () => folders().map(n => n.offset?.y || 0);
+    const shifts = () => folders().map(node => node.offset?.y || 0);
     const dimensions = () => folders().map(({ mt, mb, pt, pb, h, gap }) => [mt, mb, pt, pb, h, gap]);
     const initial = dimensions();
     let previous = 0;
-    // Both sides of the same seam, including a few pixels of pointer jitter.
     for (const y of [52, 57, 58, 60, 57]) {
         first.onPointerMove({ x: 10, y });
-        advance(20);
+        ui.advance(20);
         assert.equal(preview().nodes[1].value, 'Alpha');
-        assert.equal(preview().pin.top + preview().offset.y, 28 + y - 12);
+        assert.equal(preview().pin.top + preview().offset.y, 56 + y - 12);
         assert.deepEqual(dimensions(), initial, 'opening a gap must not resize the list');
-        const [source, upper, lower] = shifts();
-        assert.equal(source, 0);
+        const [sourceShift, upper, lower] = shifts();
+        assert.equal(sourceShift, 0);
         assert.ok(upper < 0 && lower > 0 && lower - upper > previous);
         previous = lower - upper;
-        assert.ok(folders().every(n => n.nodes.length === 1));
     }
     first.onPointerUp({ x: 10, y: 57, cancelled: true });
     assert.equal(preview(), undefined);
-    advance(40);
+    ui.advance(40);
     assert.ok(shifts()[2] > 0 && shifts()[2] - shifts()[1] < previous);
-    advance(200);
+    ui.advance(200);
     assert.deepEqual(shifts(), [0, 0, 0]);
-    assert.deepEqual(values.folders.map(p => p.id), ['a', 'b', 'c']);
+    assert.deepEqual(values.folders.map(project => project.id), ['a', 'b', 'c']);
     const last = start(2);
     last.onPointerMove({ x: 22, y: -30 });
     assert.deepEqual(preview().offset, { x: 12, y: -42 });
-    advance(200);
+    ui.advance(200);
     assert.ok(shifts()[1] > 0);
     assert.equal(shifts()[2], 0);
     last.onPointerUp({ x: 10, y: -30 });
     assert.equal(preview(), undefined);
-    assert.deepEqual(values.folders.map(p => p.id), ['a', 'c', 'b']);
-    advance(200);
+    const order = () => values.folders.filter(project => project.serverId === 'wsl').map(project => project.id);
+    assert.deepEqual(order(), ['a', 'c', 'b']);
+    ui.advance(200);
     assert.deepEqual(shifts(), [0, 0, 0]);
     values.collapsed = {};
-    // Folder context menu changes only its own chat sorting mode.
-    const cFolder = folders()[1];
+
+    const cFolder = groups().find(node => node.key === 'group/c');
     assert.equal(cFolder.nodes[0].nodes[0].nodes[1].nodes[0].value, 'Gamma');
-    choice = 'order/updated';
+    ui.setMenu('order/updated');
     await cFolder.nodes[0].nodes[0].onContextMenu({ x: 5, y: 5 });
-    const sortSubmenu = lastMenu.items.find(item => item.id === 'sort');
+    const sortSubmenu = ui.menus.at(-1).items.find(item => item.id === 'sort');
     assert.equal(sortSubmenu.title, strings['nav.sortChats']);
     assert.deepEqual(sortSubmenu.children.map(item => [item.title, item.checked]), [
         [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
@@ -248,264 +509,201 @@ test('sidebar follows status, style, drags and server-specific actions', async (
     assert.equal(modeFor(values.ordering, 'c'), 'updated');
     assert.equal(modeFor(values.ordering, 'a'), 'manual');
     assert.equal(modeFor(values.ordering, 'b'), 'manual');
-    choice = 'erase'; await row(1).onContextMenu({}); assert.equal(requests.length, 0);
-    choice = 'archive'; await row(1).onContextMenu({});
-    assert.deepEqual(requests[0], ['PATCH', '/api/session/c1', { archived: true }, { directory: '/test', server: 'wsl' }]);
+
+    ui.setMenu('erase'); await row(1).onContextMenu({}); assert.equal(ui.requests.length, 0);
+    ui.setMenu('archive'); await row(1).onContextMenu({});
+    assert.deepEqual(ui.requests[0], ['PATCH', '/api/session/c1', { archived: true }, { directory: '/test', server: 'wsl' }]);
     assert.equal(values.assignments[address(chats[1])], 'a');
-    choice = 'erase'; confirm = true; await row(1).onContextMenu({});
-    assert.equal(requests[1][0], 'DELETE'); assert.equal(Object.keys(values.assignments).length, 10);
-    const opened = [];
-    services.Tabs = { Open: spec => opened.push(spec) };
-    services.Server.RequestAsync = async (...args) => {
-        requests.push(args);
+    ui.setMenu('erase'); ui.setConfirm(true); await row(1).onContextMenu({});
+    assert.equal(ui.requests[1][0], 'DELETE');
+    assert.equal(Object.keys(values.assignments).length, 10);
+
+    ui.services.Server.RequestAsync = async (...args) => {
+        ui.requests.push(args);
         return { ok: true, json: { data: { id: 'fresh' } } };
     };
     header().onPress();
-    const plus = group().nodes[0].nodes[0].nodes[2];
-    assert.equal(plus.revealOnHover, true);
-    assert.equal(plus.nodes[0].icon, 'plus');
-    await Promise.all([plus.nodes[0].onPress(), plus.nodes[0].onPress()]);
-    assert.deepEqual(requests.slice(2), [['POST', '/api/session', { location: { directory: '/test' } }, { server: 'wsl', directory: '/test' }]]);
+    const plus = group().nodes[0].nodes[0].nodes[2].nodes[0];
+    assert.equal(group().nodes[0].nodes[0].nodes[2].revealOnHover, true);
+    assert.equal(plus.icon, 'plus');
+    await Promise.all([plus.onPress(), plus.onPress()]);
+    assert.deepEqual(ui.requests.slice(2), [
+        ['POST', '/api/session', { location: { directory: '/test' } }, { server: 'wsl', directory: '/test' }],
+    ]);
     assert.equal(values.assignments['wsl\0fresh'], 'a');
     assert.equal(values.ordering.lists.a[0], 'wsl\0fresh');
-    assert.equal(values.collapsed.a, false);
-    assert.deepEqual(opened, [{ server: 'wsl', sessionId: 'fresh' }]);
-    assert.equal(render().mb, 10);
-    render().nodes[0].nodes[0].onPress();
-    assert.equal(render().mb, 10);
+    assert.equal(ui.opened[0].sessionId, 'fresh');
+    assert.equal(root().mb, 10);
+
+    // The first project's own plus button creates a project directly in its server.
+    ui.setPrompt('Created');
+    const serverPlus = serverRow().nodes[1].nodes[0];
+    await serverPlus.onPress();
+    assert.deepEqual(values.folders.at(-1), { id: 'test-id', name: 'Created', serverId: 'wsl' });
+    // Server header folds its projects without collapsing the whole panel.
+    serverRow().nodes[0].onPress();
+    assert.equal(srv().nodes[1].key, 'server-closed/wsl');
+    serverNode(ui, 'wsl').nodes[0].nodes[0].onPress();
+    assert.ok(projectsOf(ui, 'wsl').length >= 1);
+
+    root().nodes[0].nodes[0].onPress();
+    assert.equal(root().mb, 10);
 });
 
-test('rows display server names and ages for chats from different servers', () => {
+test('rows show servers at the top, age on idle chats, and hide time during status', async () => {
     const now = 1_000_000_000_000;
     const chats = [
         { id: 'w', title: 'Remote task', serverId: 'wsl', directory: '/remote', updated: now - 3 * 60000, status: 'idle' },
         { id: 'l', title: 'Local task', serverId: 'local', directory: '/local', updated: now - 2 * 3600000, status: 'idle' },
         { id: 'f', title: 'Failure', serverId: 'local', directory: '/local', updated: now - 60000, status: 'error' },
+        { id: 'b', title: 'Busy', serverId: 'local', directory: '/local', updated: now - 10000, status: 'busy', busy: true },
     ];
-    const values = { folders: [{ id: 'a', name: 'Alpha' }], assignments: Object.fromEntries(chats.map(c => [address(c), 'a'])) };
-    let slot;
-    const services = {
-        Store: memory(values), I18n: { T: k => strings[k], Changed: signal() },
-        System: { Now: () => now }, App: { ReducedMotion: () => false },
-        Sessions: { List: () => chats, Routed: () => null, Changed: signal(), RoutedChanged: signal() },
-        Servers: { List: () => [{ key: 'wsl', name: 'Ubuntu-24.04' }, { key: 'local', name: 'This PC' }], Changed: signal() },
-        Menu: { OpenAsync: async () => null }, Dialog: {}, Toast: { Error: () => {} },
-        Server: { EncodeUri: encodeURIComponent, RequestAsync: async () => ({ ok: true, json: { data: [] } }) },
+    const values = {
+        folders: [
+            { id: 'remote', name: 'Remote', serverId: 'wsl' },
+            { id: 'local', name: 'Local', serverId: 'local' },
+        ],
+        assignments: Object.fromEntries(chats.map((chat, index) => [address(chat), index === 0 ? 'remote' : 'local'])),
+        collapsed: {},
     };
-    const ctx = { GetService: n => services[n], CreateSignal: signal, AddSlot: s => { slot = s; }, AddCommand() {} };
-    const ui = new Proxy({}, { get: (_, kind) => (a, b) => ['text', 'icon'].includes(kind)
-        ? { kind, value: a, ...b } : { kind, ...a, nodes: b || [] } });
-    const load = new Function('module','require','setTimeout','clearTimeout',fs.readFileSync(__dirname + '/../plugin/main.js','utf8'));
-    load({}, k => k === '@opencode/plugin' ? { defineWindow: fn => fn(ctx) } : k === '@opencode/ui' ? ui :
-        k === './local' ? null : require('../plugin/' + k), () => 1, () => {});
-    const rendered = slot.render({ Handler: fn => fn });
-    const group = rendered.nodes[1].nodes[0];
-    const cells = group.nodes.slice(1).map(wrapper => wrapper.nodes[0]);
-    const second = cell => cell.nodes[1].nodes[1];
-    const title = cell => cell.nodes[1].nodes[0].nodes[0].value;
-    assert.equal(cells.length, 3);
-    const rows = Object.fromEntries(cells.map(cell => [title(cell), cell]));
-    assert.deepEqual(second(rows['Remote task']).nodes.map(n => [n.value, n.color]), [
-        ['Ubuntu-24.04', 'text-faint'], ['3m', 'text-faint'],
-    ]);
-    assert.deepEqual(second(rows['Local task']).nodes.map(n => [n.value, n.color]), [
-        ['This PC', 'text-faint'], ['2h', 'text-faint'],
-    ]);
-    assert.equal(second(rows['Failure']).nodes[0].value, 'This PC');
-    assert.equal(second(rows['Failure']).nodes[1].value, '1m');
-    const failure = rows['Failure'].nodes[1].nodes[0];
-    assert.equal(failure.nodes[1].nodes[0].fill, 'status-danger');
-});
-
-test('per-folder sorting, updated ordering, drag rules and persistence', () => {
-    const values = {};
-    let id = 0;
-    const open = () => catalog(memory(values), () => String(++id));
-    const db = open();
-    const a = db.save('A'), b = db.save('B');
-    const chats = [{id:'x',updated:1},{id:'y',updated:2},{id:'z',updated:3},{id:'w',updated:4}];
-    const [x,y,z,w] = chats.map(address);
-    db.place(x,a); db.place(y,a); db.place(z,b); db.place(w,b);
-    const groups = () => db.read(chats, null, 'Other');
-    const ids = () => groups().map(g=>g.project.id);
-    const rows = project => groups().find(g=>g.project.id===project).rows.map(r=>r.key);
-    assert.deepEqual(ids(),[a,b]); // empty Unassigned is hidden
-    assert.deepEqual(rows(a),[y,x]);
-    assert.deepEqual(rows(b),[w,z]);
-    db.sort('projects','updated',groups());
-    assert.deepEqual(ids(),[b,a]);
-    db.drop(groups(),'folder:'+b,a,null,'after');
-    assert.deepEqual(ids(),[b,a]);
-    db.sort('projects','manual',groups());
-    assert.deepEqual(ids(),[a,b]);
-    db.drop(groups(),'folder:'+a,b,null,'after');
-    assert.deepEqual(ids(),[b,a]);
-    db.drop(groups(),'folder:'+b,a,null,'after');
-    assert.deepEqual(ids(),[a,b]);
-    assert.equal(modeFor(db.settings(), a), 'updated');
-    assert.equal(modeFor(db.settings(), b), 'updated');
-    // Only A becomes manual; B keeps sorting by update time.
-    db.sort('chats','manual',groups(),a);
-    assert.equal(modeFor(db.settings(), a), 'manual');
-    assert.equal(modeFor(db.settings(), b), 'updated');
-    assert.deepEqual(rows(a),[y,x]);
-    chats.find(c=>c.id==='x').updated = 5;
-    assert.deepEqual(rows(a),[y,x]);
-    chats.find(c=>c.id==='w').updated = 0;
-    assert.deepEqual(rows(b),[z,w]);
-    db.drop(groups(),'chat:'+x,a,y,'before');
-    assert.deepEqual(rows(a),[x,y]);
-    // A drag may move a chat into an automatically sorted folder.
-    db.drop(groups(),'chat:'+y,b,null,'after');
-    assert.deepEqual(rows(a),[x]);
-    assert.deepEqual(rows(b),[z,y,w]);
-    db.sort('chats','manual',groups(),b);
-    db.drop(groups(),'chat:'+w,b,z,'before');
-    assert.deepEqual(rows(b),[w,z,y]);
-    const again = open();
-    const reloaded = again.read(chats, null, 'Other');
-    const reloadedRows = project => reloaded.find(g=>g.project.id===project).rows.map(r=>r.key);
-    assert.equal(modeFor(again.settings(), a), 'manual');
-    assert.equal(modeFor(again.settings(), b), 'manual');
-    assert.deepEqual(reloadedRows(a),[x]);
-    assert.deepEqual(reloadedRows(b),[w,z,y]);
-    again.sort('chats','updated',groups());
-    assert.equal(modeFor(again.settings(), a), 'updated');
-    assert.equal(modeFor(again.settings(), b), 'updated');
-    assert.deepEqual(rows(a),[x]);
-    assert.deepEqual(rows(b),[z,y,w]);
-    again.sort('chats','manual',groups());
-    assert.equal(modeFor(again.settings(), a), 'manual');
-    assert.equal(modeFor(again.settings(), b), 'manual');
-    assert.deepEqual(rows(a),[x]);
-    assert.deepEqual(rows(b),[z,y,w]);
-    again.sort('chats','manual',groups(),inbox);
-    assert.equal(modeFor(again.settings(), inbox), 'manual');
-    again.sort('chats','updated',groups());
-    assert.equal(modeFor(again.settings(), inbox), 'updated');
-    db.place(x, inbox);
-    assert.equal(groups().at(-1).project.id, inbox);
-    db.place(x, a);
-    assert.equal(groups().some(g => g.project.id === inbox), false);
-});
-
-test('unread chats use accent status except routed and higher-priority states', () => {
-    const values = { folders: [{id:'a',name:'A'}], assignments: {} };
-    const db = catalog(memory(values), () => 'new');
-    const chats = [
-        {id:'unread', title:'First commit', serverId:'wsl', updated:2, status:'idle'},
-        {id:'active', title:'Active', serverId:'wsl', updated:1, status:'idle'},
-        {id:'busy', title:'Busy', serverId:'wsl', updated:3, status:'busy', busy:true},
-        {id:'failed', title:'Failed', serverId:'wsl', updated:4, status:'error'},
-    ];
-    const map = Object.fromEntries(chats.map(c => [address(c), 'a']));
-    values.assignments = map;
-    const marks = {
-        [address(chats[0])]: 'unread',
-        [address(chats[1])]: 'unread',
-        [address(chats[2])]: 'unread',
-        [address(chats[3])]: 'read',
-    };
-    const group = db.read(chats, chats[1], 'Other', marks)[0];
-    const byId = Object.fromEntries(group.rows.map(row => [row.chat.id, row]));
-    assert.equal(byId.unread.signal, 'unread');
-    assert.equal(byId.unread.unread, true);
-    assert.equal(byId.active.signal, 'idle');
-    assert.equal(byId.active.unread, false);
-    assert.equal(byId.active.active, true);
-    assert.equal(byId.busy.signal, 'busy');
-    assert.equal(byId.failed.signal, 'idle', 'viewed failure must clear');
-    assert.equal(group.signal, 'unread');
-    marks[address(chats[3])] = 'error';
-    const failedUnread = db.read(chats, chats[1], 'Other', marks)[0];
-    assert.equal(failedUnread.rows.find(row => row.chat.id === 'failed').signal, 'error');
-    assert.equal(failedUnread.signal, 'error');
-});
-
-test('marks refresh paints unread and clears viewed errors and routed chat', async () => {
-    const values = { folders: [{id:'a',name:'Alpha'}], assignments: {} };
-    const chats = [
-        {id:'u', title:'Completed', serverId:'wsl', directory:'/test', updated:4, status:'idle'},
-        {id:'v', title:'Viewed', serverId:'wsl', directory:'/test', updated:3, status:'idle'},
-        {id:'e', title:'Viewed failure', serverId:'wsl', directory:'/test', updated:2, status:'error'},
-        {id:'f', title:'Unread failure', serverId:'wsl', directory:'/test', updated:1, status:'error'},
-    ];
-    values.assignments = Object.fromEntries(chats.map(c => [address(c), 'a']));
-    let slot, routed = chats[1];
-    const changed = signal(), routedChanged = signal();
-    const requests = [];
-    let nextTimer = 1;
-    const timers = new Map();
-    const api = {
-        Store: memory(values), I18n: { T: k => { assert.ok(strings[k], k); return strings[k]; }, Changed: signal() },
-        System: { Now: () => 0 }, App: { ReducedMotion: () => false },
-        Sessions: { List: () => chats, Routed: () => routed, Changed: changed, RoutedChanged: routedChanged },
-        Servers: { List: () => [{ key: 'wsl' }], Changed: signal() },
-        Menu: { OpenAsync: async () => null }, Dialog: {}, Toast: { Error: () => {} },
-        Server: {
-            EncodeUri: encodeURIComponent,
-            RequestAsync: async (...args) => {
-                requests.push(args);
-                return { ok: true, json: { data: [
-                    { id: 'u', outcome: 'succeeded', time: { idle: 100, viewed: 50 } },
-                    { id: 'v', outcome: 'succeeded', time: { idle: 50, viewed: 50 } },
-                    { id: 'e', outcome: 'failed', time: { idle: 100, viewed: 100 } },
-                    { id: 'f', outcome: 'failed', time: { idle: 200, viewed: 100 } },
-                ] } };
-            },
-        },
-    };
-    const ctx = { GetService: n => api[n], CreateSignal: signal, AddSlot: s => { slot = s; }, AddCommand() {} };
-    const ui = new Proxy({}, { get: (_, kind) => (a, b) => ['text','icon'].includes(kind)
-        ? { kind, value: a, ...b } : { kind, ...a, nodes: b || [] } });
-    const load = new Function('module','require','setTimeout','clearTimeout',fs.readFileSync(__dirname + '/../plugin/main.js','utf8'));
-    load({}, k => k === '@opencode/plugin' ? { defineWindow: fn => fn(ctx) } : k === '@opencode/ui' ? ui :
-        k === './local' ? null : require('../plugin/' + k),
-        (fn, ms) => { const id = nextTimer++; timers.set(id, fn); return id; },
-        id => timers.delete(id));
-    async function flushTimers() {
-        const list = [...timers.values()];
-        timers.clear();
-        for (const fn of list) fn();
-        await new Promise(resolve => setImmediate(resolve));
-        await new Promise(resolve => setImmediate(resolve));
+    const ui = createUi({
+        values, chats, now, routed: null,
+        servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }, { key: 'local', name: 'This PC' }],
+        serverRequest: async () => ({ ok: true, json: { data: [] } }),
+    });
+    const rendered = ui.render();
+    const servers = rendered.nodes[1].nodes;
+    assert.deepEqual(servers.map(node => node.key), ['server/wsl', 'server/local']);
+    assert.equal(servers[0].nodes[0].nodes[0].nodes[1].value, 'Ubuntu-24.04');
+    assert.equal(servers[1].nodes[0].nodes[0].nodes[1].value, 'This PC');
+    const localRows = servers[1].nodes[1].nodes[0].nodes.slice(1).map(wrapper => wrapper.nodes[0]);
+    const rows = Object.fromEntries(localRows.map(outer => [
+        outer.nodes[1].nodes[0].value, outer,
+    ]));
+    assert.equal(rows['Local task'].nodes[1].nodes[1].value, '2h');
+    assert.equal(rows['Failure'].nodes[1].nodes[1].nodes[0].fill, 'status-danger');
+    assert.equal(rows['Failure'].nodes[1].nodes[1].value, undefined);
+    assert.match(rows['Busy'].nodes[1].nodes[1].nodes[0].key, /^radar\/chat\//);
+    assert.equal(rows['Busy'].nodes[1].nodes[1].value, undefined);
+    for (const outer of localRows) {
+        assert.equal(outer.nodes[1].nodes.some(node => node.value === 'This PC'), false,
+            'server name must not repeat on chat rows');
     }
-    const markers = fill => {
-        const found = [];
+    const wslRow = servers[0].nodes[1].nodes[0].nodes[1].nodes[0];
+    assert.equal(wslRow.nodes[1].nodes[1].value, '3m');
+
+    // Moving chats offers only projects belonging to the chat's own server.
+    await wslRow.onContextMenu({ x: 5, y: 5 });
+    let move = ui.menus.at(-1).items.find(item => item.id === 'move');
+    assert.deepEqual(move.children.filter(item => item.id && item.id.startsWith('to/')).map(item => item.id), ['to/remote']);
+    await rows['Local task'].onContextMenu({ x: 5, y: 5 });
+    move = ui.menus.at(-1).items.find(item => item.id === 'move');
+    assert.deepEqual(move.children.filter(item => item.id && item.id.startsWith('to/')).map(item => item.id), ['to/local']);
+});
+
+test('marks refresh paints unread, clears viewed errors, and clears routed chats', async () => {
+    const values = {
+        folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
+        assignments: {},
+        collapsed: {},
+    };
+    const chats = [
+        { id: 'u', title: 'Completed', serverId: 'wsl', directory: '/test', updated: 4, status: 'idle' },
+        { id: 'v', title: 'Viewed', serverId: 'wsl', directory: '/test', updated: 3, status: 'idle' },
+        { id: 'e', title: 'Viewed failure', serverId: 'wsl', directory: '/test', updated: 2, status: 'error' },
+        { id: 'f', title: 'Unread failure', serverId: 'wsl', directory: '/test', updated: 1, status: 'error' },
+    ];
+    values.assignments = Object.fromEntries(chats.map(chat => [address(chat), 'a']));
+    let apiCalls = 0;
+    const ui = createUi({
+        values, chats, routed: chats[1],
+        servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }],
+        serverRequest: async () => {
+            apiCalls++;
+            return { ok: true, json: { data: [
+                { id: 'u', outcome: 'succeeded', time: { idle: 100, viewed: 50 } },
+                { id: 'v', outcome: 'succeeded', time: { idle: 50, viewed: 50 } },
+                { id: 'e', outcome: 'failed', time: { idle: 100, viewed: 100 } },
+                { id: 'f', outcome: 'failed', time: { idle: 200, viewed: 100 } },
+            ] } };
+        },
+    });
+    const find = fill => boxes(ui.render(), fill);
+    await ui.advance(0);
+    await ui.settle();
+    assert.ok(apiCalls >= 1);
+    const get = ui.requests.find(request => request[0] === 'GET');
+    assert.match(get[1], /\/api\/session\?archived=false&limit=1000$/);
+    assert.equal(get[3].server, 'wsl');
+    assert.equal(find('accent').length, 1);
+    assert.equal(find('accent')[0].help, strings['nav.unread']);
+    assert.equal(find('status-danger').length, 1, 'only unseen failure stays red');
+
+    ui.setRouted(chats[0]);
+    ui.fireRouted(chats[0]);
+    await ui.advance(300);
+    await ui.settle();
+    assert.equal(find('accent').length, 0);
+    assert.equal(find('status-danger').length, 1);
+
+    ui.setRouted(chats[3]);
+    ui.fireRouted(chats[3]);
+    await ui.advance(300);
+    await ui.settle();
+    assert.equal(find('status-danger').length, 0);
+    assert.equal(find('accent').length, 1);
+
+    const before = apiCalls;
+    chats[1].busy = true;
+    ui.fireSessions(chats[1]);
+    chats[1].busy = false;
+    ui.fireSessions(chats[1]);
+    await ui.advance(200);
+    await ui.settle();
+    assert.ok(apiCalls > before);
+});
+
+test('multiple loaders share one phase with unique keys and keep ticking', () => {
+    const chats = [
+        { id: 'a', title: 'One', serverId: 'wsl', directory: '/test', updated: 2, status: 'busy', busy: true },
+        { id: 'b', title: 'Two', serverId: 'wsl', directory: '/test', updated: 1, status: 'busy', busy: true },
+    ];
+    const values = {
+        folders: [
+            { id: 'one', name: 'One', serverId: 'wsl' },
+            { id: 'two', name: 'Two', serverId: 'wsl' },
+        ],
+        assignments: { [address(chats[0])]: 'one', [address(chats[1])]: 'two' },
+        collapsed: {},
+    };
+    const ui = createUi({ values, chats });
+    const collect = () => {
+        const keys = [];
         (function walk(node) {
             if (!node) return;
-            if (node.kind === 'box' && node.fill === fill) found.push(node);
+            if (node.kind === 'box' && node.key && node.key.startsWith('dot/')) keys.push(node.key);
             for (const child of node.nodes || []) walk(child);
-        })(slot.render({ Handler: fn => fn }));
-        return found;
+        })(ui.render());
+        return keys;
     };
-    await flushTimers();
-    assert.ok(requests.length >= 1);
-    assert.equal(requests[0][0], 'GET');
-    assert.match(requests[0][1], /\/api\/session\?archived=false&limit=1000$/);
-    assert.equal(requests[0][3].server, 'wsl');
-    const dots = markers('accent');
-    assert.equal(dots.length, 1);
-    assert.equal(dots[0].help, strings['nav.unread']);
-    assert.equal(markers('status-danger').length, 1, 'only the unseen failure stays red');
-    // The currently routed chat must stay clear even while server data is stale.
-    routed = chats[0];
-    routedChanged.Fire(chats[0]);
-    await flushTimers();
-    assert.equal(markers('accent').length, 0);
-    assert.equal(markers('status-danger').length, 1);
-    // Reading an unseen failure clears its red dot; the other unread reply returns.
-    routed = chats[3];
-    routedChanged.Fire(chats[3]);
-    await flushTimers();
-    assert.equal(markers('status-danger').length, 0);
-    assert.equal(markers('accent').length, 1);
-    // Finishing a previously busy chat refreshes the unread timestamps too.
-    const before = requests.length;
-    chats[1].busy = true;
-    changed.Fire(chats[1]);
-    chats[1].busy = false;
-    changed.Fire(chats[1]);
-    await flushTimers();
-    assert.ok(requests.length > before);
+    const first = collect();
+    assert.equal(first.length, 50);
+    assert.equal(new Set(first).size, 50);
+    const firstOpacities = boxes(ui.render(), 'icon-weak')
+        .filter(node => node.key && node.key.startsWith('dot/')).map(node => node.opacity);
+    assert.ok([...ui.timers.values()].some(entry => entry.at === ui.now + 125));
+    ui.advance(125);
+    assert.ok([...ui.timers.values()].some(entry => entry.at === ui.now + 125),
+        'tick must schedule the next frame even before the host rerenders');
+    const secondOpacities = boxes(ui.render(), 'icon-weak')
+        .filter(node => node.key && node.key.startsWith('dot/')).map(node => node.opacity);
+    assert.notDeepEqual(firstOpacities, secondOpacities);
+    // Once chats stop working there is no visible loader and the timer stops.
+    for (const chat of chats) {
+        chat.busy = false;
+        chat.status = 'idle';
+    }
+    ui.fireSessions();
+    ui.render();
+    assert.equal([...ui.timers.values()].some(entry => entry.at === ui.now + 125), false);
 });

@@ -17,6 +17,7 @@
   "nav.untitled": "Untitled",
   "nav.empty": "No chats yet",
   "nav.create": "New project",
+  "nav.newProject": "New project in this server",
   "nav.rename": "Rename…",
   "nav.remove": "Delete project…",
   "nav.keepChats": "Delete this project? Its chats will move to Unassigned.",

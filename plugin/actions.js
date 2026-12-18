@@ -1,4 +1,4 @@
-const { host, inbox, address } = require('./catalog');
+const { host, inbox, address, normalize } = require('./catalog');
 
 module.exports = function actions(ctx, data, text) {
     const dialogs = ctx.GetService('Dialog');
@@ -19,28 +19,49 @@ module.exports = function actions(ctx, data, text) {
             confirmLabel: text('delete'), cancelLabel: text('cancel') });
     }
 
-    async function edit(project) {
-        const name = await prompt(text(project ? 'rename' : 'create'), project ? project.name : '');
-        if (name) return data.save(name, project && project.id);
+    function defaultServer() {
+        try {
+            const active = ctx.GetService('Tabs').List().find(tab => tab.active);
+            if (active && active.server) return normalize(active.server);
+        } catch (_) { /* Optional tab service. */ }
+        try {
+            const current = ctx.GetService('Servers').Current();
+            if (current) return normalize(current);
+        } catch (_) { /* Optional servers service. */ }
+        return 'local';
     }
 
-    async function projectMenu(event, group, groups) {
+    async function edit(project, serverKey) {
+        const name = await prompt(text(project ? 'rename' : 'create'), project ? project.name : '');
+        if (!name) return null;
+        const owner = serverKey || (project && project.serverId) || defaultServer();
+        return data.save(name, project && project.id, owner);
+    }
+
+    async function create(serverKey) {
+        const owner = normalize(serverKey || defaultServer());
+        data.openServer(owner);
+        return edit(null, owner);
+    }
+
+    async function projectMenu(event, group, servers) {
         const project = group.project;
         const sortItems = ['manual', 'updated'].map(mode => ({
             id: 'order/' + mode, title: text('sort.' + mode), checked: group.mode === mode,
         }));
         const items = [];
-        if (project.id !== inbox) items.push(option('edit', text('rename')), option('add', text('create')));
+        if (project.id !== inbox) items.push(option('edit', text('rename')));
+        items.push(option('add', text('create')));
         items.push({ id: 'sort', title: text('sortChats'), children: sortItems });
         if (project.id !== inbox) items.push(divider, { id: 'remove', title: text('remove'), danger: true });
         const result = await choose(event, project.name, items);
         if (!result) return;
         if (result.startsWith('order/')) {
-            data.sort('chats', result.slice(6), groups, project.id);
+            data.sort('chats', result.slice(6), servers, group);
             return;
         }
-        if (result === 'edit') await edit(project);
-        if (result === 'add') await edit();
+        if (result === 'edit') await edit(project, group.serverKey);
+        if (result === 'add') await edit(null, group.serverKey);
         if (result === 'remove' && await confirm(project.name, text('keepChats'))) {
             data.remove(project.id);
         }
@@ -53,45 +74,54 @@ module.exports = function actions(ctx, data, text) {
     function serverName(key) {
         try {
             const listed = ctx.GetService('Servers');
+            const target = normalize(key);
             const entry = listed && typeof listed.List === 'function'
-                ? (listed.List() || []).find(server => server && server.key === key) : null;
-            return entry && entry.name || key;
+                ? (listed.List() || []).find(server => server && normalize(server.key) === target) : null;
+            return entry && (entry.name || entry.label) || target;
         } catch (_) {
-            return key;
+            return normalize(key);
         }
     }
 
     async function locationFor(group) {
+        const owner = normalize(group.serverKey || group.project.serverId || defaultServer());
         const options = [];
         for (const { chat } of group.rows) {
-            if (!chat.directory) continue;
-            const server = host(chat);
+            if (!chat.directory || host(chat) !== owner) continue;
             const directory = chat.directory;
-            if (!options.some(o => o.server === server && o.directory === directory)) options.push({ server, directory });
+            if (!options.some(entry => entry.directory === directory)) options.push({ server: owner, directory });
         }
         if (options.length === 1) return options[0];
         if (!options.length) {
-            const active = ctx.GetService('Tabs').List().find(tab => tab.active);
-            const server = active && active.server || ctx.GetService('Servers').Current();
-            if (!server) throw new Error(text('noServer'));
-            const directory = await prompt(text('directory') + ' · ' + serverName(server), active && active.directory || '');
-            return directory && { server, directory };
+            let initial = '';
+            try {
+                const active = ctx.GetService('Tabs').List().find(tab => tab.active);
+                if (active && normalize(active.server) === owner && active.directory) initial = active.directory;
+            } catch (_) { /* Optional active tab. */ }
+            const directory = await prompt(text('directory') + ' · ' + serverName(owner), initial);
+            return directory && { server: owner, directory };
         }
-        const matches = options.filter(o => o.directory.split(/[\\/]/).filter(Boolean).pop() === group.project.name);
+        const matches = options.filter(entry =>
+            entry.directory.split(/[\\/]/).filter(Boolean).pop() === group.project.name);
         if (matches.length === 1) return matches[0];
-        const selected = await dialogs.SelectAsync({ title: text('directory') + ' · ' + group.project.name,
-            options: options.map((o, i) => ({ value: String(i), label: o.directory, description: serverName(o.server) })) });
+        const selected = await dialogs.SelectAsync({
+            title: text('directory') + ' · ' + group.project.name,
+            options: options.map((entry, index) => ({
+                value: String(index), label: entry.directory, description: serverName(entry.server),
+            })),
+        });
         return selected == null ? null : options[selected];
     }
 
     const creating = Object.create(null);
     async function newChat(group) {
         const id = group.project.id;
-        if (creating[id]) return;
-        creating[id] = true;
+        const lock = group.scope || (group.serverKey + ':' + id);
+        if (creating[lock]) return;
+        creating[lock] = true;
         try {
             const scope = await locationFor(group);
-            if (!scope || !data.all().some(p => p.id === id)) return;
+            if (!scope || !data.all().some(project => project.id === id)) return;
             const reply = await api.RequestAsync('POST', '/api/session', { location: { directory: scope.directory } }, scope);
             if (!reply.ok) throw new Error(reply.error || 'HTTP ' + reply.status);
             const session = reply.json && reply.json.data;
@@ -101,7 +131,7 @@ module.exports = function actions(ctx, data, text) {
             if (group.closed) data.toggle(group);
             visit(chat);
         } finally {
-            delete creating[id];
+            delete creating[lock];
         }
     }
 
@@ -139,8 +169,11 @@ module.exports = function actions(ctx, data, text) {
         }
     }
 
-    async function chatMenu(event, row, parent) {
-        const destinations = data.all().map(p => ({ id: 'to/' + p.id, title: p.name, checked: p.id === parent }));
+    async function chatMenu(event, row, group) {
+        const server = host(row.chat);
+        const parent = group.project.id;
+        const destinations = data.projectsFor(server)
+            .map(project => ({ id: 'to/' + project.id, title: project.name, checked: project.id === parent }));
         destinations.push(divider, option('add', text('create')));
         const items = [option('open', text('open')), option('title', text('rename')), option('export', text('export')),
             divider, { id: 'move', title: text('move'), children: destinations }];
@@ -152,7 +185,7 @@ module.exports = function actions(ctx, data, text) {
         if (id === 'detach') return data.place(row.key, inbox);
         if (id.startsWith('to/')) return data.place(row.key, id.slice(3));
         if (id === 'add') {
-            const target = await edit();
+            const target = await edit(null, server);
             if (target) data.place(row.key, target);
             return;
         }
@@ -165,5 +198,11 @@ module.exports = function actions(ctx, data, text) {
             catch (error) { toast.Error(text('failure'), String(error)); }
         };
     }
-    return { visit, create: guard(() => edit()), newChat: guard(newChat), projectMenu: guard(projectMenu), chatMenu: guard(chatMenu) };
+    return {
+        visit,
+        create: guard(create),
+        newChat: guard(newChat),
+        projectMenu: guard(projectMenu),
+        chatMenu: guard(chatMenu),
+    };
 };
