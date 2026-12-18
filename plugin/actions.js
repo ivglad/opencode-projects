@@ -50,6 +50,17 @@ module.exports = function actions(ctx, data, text) {
         ctx.GetService('Tabs').Open({ server: host(chat), sessionId: chat.id });
     }
 
+    function serverName(key) {
+        try {
+            const listed = ctx.GetService('Servers');
+            const entry = listed && typeof listed.List === 'function'
+                ? (listed.List() || []).find(server => server && server.key === key) : null;
+            return entry && entry.name || key;
+        } catch (_) {
+            return key;
+        }
+    }
+
     async function locationFor(group) {
         const options = [];
         for (const { chat } of group.rows) {
@@ -63,13 +74,13 @@ module.exports = function actions(ctx, data, text) {
             const active = ctx.GetService('Tabs').List().find(tab => tab.active);
             const server = active && active.server || ctx.GetService('Servers').Current();
             if (!server) throw new Error(text('noServer'));
-            const directory = await prompt(text('directory') + ' · ' + server, active && active.directory || '');
+            const directory = await prompt(text('directory') + ' · ' + serverName(server), active && active.directory || '');
             return directory && { server, directory };
         }
         const matches = options.filter(o => o.directory.split(/[\\/]/).filter(Boolean).pop() === group.project.name);
         if (matches.length === 1) return matches[0];
         const selected = await dialogs.SelectAsync({ title: text('directory') + ' · ' + group.project.name,
-            options: options.map((o, i) => ({ value: String(i), label: o.directory, description: o.server })) });
+            options: options.map((o, i) => ({ value: String(i), label: o.directory, description: serverName(o.server) })) });
         return selected == null ? null : options[selected];
     }
 

@@ -1,26 +1,23 @@
 const desktop = require('@opencode/plugin');
 const ui = require('@opencode/ui');
-const { catalog, inbox, modeFor, address } = require('./catalog');
+const { catalog, inbox, modeFor, address, host } = require('./catalog');
+const { shortAge } = require('./format');
+const radar = require('./radar');
 const actions = require('./actions');
 
 const rowHeight = 28;
+const chatHeight = 47;
 const limit = 10;
-// Leaves space beneath Projects for the system actions, the Recent heading
-// and at least five rows of Recent chats in the 1031pt Desktop sidebar.
-const maxHeight = 600;
+// Two-line native rows need room for five visible Recent chats.
+const maxHeight = 520;
 const gap = 1;
 const sectionSpacing = 10;
 const separation = 5;
 const duration = 160;
-const type = { size: 13, weight: 530, lineHeight: 16, tracking: -0.04, fadeOut: true, minW: 0, shrink: true, grow: 1 };
+const type = { size: 13, weight: 530, lineHeight: 16, tracking: 0, fadeOut: true, minW: 0, shrink: true, grow: 1 };
+const meta = { size: 11, weight: 440, lineHeight: 16 };
 const button = { h: rowHeight, direction: 'row', align: 'center', role: 'button',
     hoverGroup: true, hover: 'surface-hover', radius: 6, gap: 8, px: 8, w: 'full' };
-
-function indicator(state, hint) {
-    if (state === 'busy') return ui.loader({ size: 14, help: hint, label: hint });
-    const color = state === 'error' ? 'status-danger' : state === 'unread' ? 'accent' : 'status-warning';
-    return ui.box({ w: 7, h: 7, radius: 3.5, fill: color, help: hint, label: hint, shrink: false });
-}
 
 function grip() {
     const dot = () => ui.box({ w: 2, h: 2, radius: 1, fill: 'icon-weak' });
@@ -34,6 +31,8 @@ module.exports = desktop.defineWindow(ctx => {
     const text = id => locale.T('nav.' + id);
     const signal = ctx.CreateSignal();
     const motion = ctx.CreateSignal();
+    const spinSignal = ctx.CreateSignal();
+    const timeSignal = ctx.CreateSignal();
     const clock = ctx.GetService('System');
     const app = ctx.GetService('App');
     const api = ctx.GetService('Server');
@@ -52,6 +51,57 @@ module.exports = desktop.defineWindow(ctx => {
     let marksTimer = null;
     let marksGeneration = 0;
     const lastBusy = new Map();
+    const spinStart = clock.Now();
+    let spinTimer = null;
+    let spinActive = false;
+    let timeTimer = null;
+    let paintPhase = 0;
+
+    function indicator(state, hint) {
+        if (state === 'busy') {
+            const rows = [];
+            for (let row = 0; row < 5; row++) {
+                const dots = [];
+                for (let col = 0; col < 5; col++) {
+                    const index = row * 5 + col;
+                    dots.push(ui.box({ key: 'dot' + index, w: 2, h: 2, radius: 1, shrink: false,
+                        fill: 'icon-weak', opacity: radar.opacity(index, paintPhase) }));
+                }
+                rows.push(ui.row({ key: 'scan' + row, w: 14, h: 2, gap: 1, align: 'center' }, dots));
+            }
+            return ui.frame({ key: 'radar', w: 16, h: 16, center: true, shrink: false,
+                role: 'status', label: hint, help: hint }, [
+                ui.col({ key: 'radar-grid', w: 14, h: 14, gap: 1 }, rows),
+            ]);
+        }
+        const color = state === 'error' ? 'status-danger' : state === 'unread' ? 'accent' : 'status-warning';
+        return ui.box({ w: 7, h: 7, radius: 3.5, fill: color, help: hint, label: hint, shrink: false });
+    }
+
+    function spinTick() {
+        spinTimer = null;
+        if (!spinActive) return;
+        spinSignal.Fire();
+        if (spinActive && spinTimer === null) spinTimer = setTimeout(spinTick, 125);
+    }
+
+    function ensureSpinner(active) {
+        spinActive = active && !app.ReducedMotion();
+        if (spinActive && spinTimer === null) spinTimer = setTimeout(spinTick, 125);
+        else if (!spinActive && spinTimer !== null) {
+            clearTimeout(spinTimer);
+            spinTimer = null;
+        }
+    }
+
+    function scheduleAge() {
+        const wait = Math.max(1000, 60000 - (clock.Now() % 60000));
+        timeTimer = setTimeout(() => {
+            timeTimer = null;
+            timeSignal.Fire();
+            scheduleAge();
+        }, wait);
+    }
 
     function serverKey(key) {
         return !key || key === 'sidecar' ? 'local' : key;
@@ -162,7 +212,7 @@ module.exports = desktop.defineWindow(ctx => {
                 if (dragging.source === 'folder:' + id) continue;
                 const above = i < seam;
                 const distance = above ? seam - i - 1 : i - seam;
-                if (distance > 1 || (above && i === 0) || (!above && i === groups.length - 1)) continue;
+                if (distance > 1 || (above && i === 0) || (!above && id === inbox)) continue;
                 to[id] = (above ? -1 : 1) * separation * (distance ? 0.4 : 1);
             }
         }
@@ -208,24 +258,53 @@ module.exports = desktop.defineWindow(ctx => {
     locale.Changed.Connect(redraw);
     if (serversService && serversService.Changed && typeof serversService.Changed.Connect === 'function') {
         serversService.Changed.Connect(() => {
+            redraw();
             scheduleMarks(120);
         });
     }
     seedBusy();
     scheduleMarks(0);
+    scheduleAge();
 
     function render(view) {
         const bind = fn => view.Handler(fn);
         const version = signal.Version();
         motion.Version();
+        spinSignal.Version();
+        timeSignal.Version();
+        const now = clock.Now();
+        const reduced = app.ReducedMotion();
+        paintPhase = reduced ? 0.62 : (((now - spinStart) / 1000) / radar.loopSeconds) % 1;
         const title = text('projects');
-        // Animation frames do not need another round trip for every session.
-        if ((!dragging && timer === null) || !snapshot || snapshot.version !== version) {
+        // Animation-only frames keep the cached session snapshot; state changes
+        // increment the main redraw signal and rebuild it.
+        if (!snapshot || snapshot.version !== version) {
             const servers = sessions.List({ server: '*' }) || [];
             const chats = servers.length ? servers : sessions.List() || [];
-            snapshot = { version, groups: data.read(chats, sessions.Routed(), text('inbox'), marks), order: data.settings() };
+            const serverNames = Object.create(null);
+            const listed = serversService && typeof serversService.List === 'function'
+                ? serversService.List() || [] : [];
+            for (const server of listed) {
+                if (!server || !server.key) continue;
+                serverNames[serverKey(server.key)] = server.name || server.label || server.key;
+            }
+            snapshot = {
+                version,
+                groups: data.read(chats, sessions.Routed(), text('inbox'), marks),
+                order: data.settings(),
+                servers: serverNames,
+            };
         }
-        const { groups, order } = snapshot;
+        const { groups, order, servers: serverNames } = snapshot;
+        let busyVisible = false;
+        for (const group of groups) {
+            if (group.closed) {
+                if (group.signal === 'busy') busyVisible = true;
+            } else if (group.rows.some(row => row.signal === 'busy')) {
+                busyVisible = true;
+            }
+        }
+        ensureSpinner(busyVisible && !minimized);
         async function sorting(event) {
             const choices = kind => ['manual', 'updated'].map(mode => ({
                 id: kind + '/' + mode, title: text(kind + '.' + mode), checked: order[kind] === mode,
@@ -256,13 +335,15 @@ module.exports = desktop.defineWindow(ctx => {
         const layout = [];
         let height = 0;
         for (const group of groups) {
-            const count = group.closed ? 0 : Math.max(1, Math.min(limit, group.rows.length));
-            layout.push({ group, top: height, size: (1 + count) * rowHeight });
-            height += (1 + count) * rowHeight + gap;
+            const count = group.closed ? 0 : Math.min(limit, group.rows.length);
+            const body = group.closed ? 0 : group.rows.length ? count * chatHeight : rowHeight;
+            const size = rowHeight + body;
+            layout.push({ group, top: height, size });
+            height += size + gap;
         }
         function offset(group) {
             if (group.rows.length <= limit) return 0;
-            return Math.min(scroll[group.project.id] || 0, (group.rows.length - limit) * rowHeight);
+            return Math.min(scroll[group.project.id] || 0, (group.rows.length - limit) * chatHeight);
         }
         // A seam belongs to the folder below it. Both halves adjoining the
         // seam resolve to the same key, independent of visual offsets.
@@ -271,7 +352,12 @@ module.exports = desktop.defineWindow(ctx => {
             if (origin < 0) return null;
             if (y < 0 || y >= height) return null;
             const at = layout.findIndex(a => a.group.project.id === inbox || y < a.top + rowHeight / 2);
-            if (at < 0 || at === origin || at === origin + 1) return null;
+            if (at < 0) {
+                const last = layout.length - 1;
+                if (last < 0 || last === origin) return null;
+                return { id: layout[last].group.project.id, folder: true, placement: 'after' };
+            }
+            if (at === origin || at === origin + 1) return null;
             return { id: layout[at].group.project.id, folder: true, placement: 'before' };
         }
         function locate(event) {
@@ -291,7 +377,7 @@ module.exports = desktop.defineWindow(ctx => {
                 return { id, placement: 'inside' };
             }
             if (group.mode !== 'manual') return { id, placement: 'inside' };
-            const pos = (local - rowHeight + offset(group)) / rowHeight;
+            const pos = (local - rowHeight + offset(group)) / chatHeight;
             const index = Math.min(Math.floor(pos), group.rows.length - 1);
             const anchor = group.rows[index].key;
             if (dragging.source === 'chat:' + anchor) return null;
@@ -299,11 +385,12 @@ module.exports = desktop.defineWindow(ctx => {
         }
         function handle(id, entry, name, content) {
             const folder = !entry;
+            const height = folder ? rowHeight : chatHeight;
             const source = folder ? 'folder:' + id : 'chat:' + entry.key;
             const key = JSON.stringify(source);
             const manual = folder ? order.projects === 'manual' && id !== inbox : modeFor(order, id) === 'manual';
             if (!manual) {
-                return ui.frame({ w: 24, center: true }, folder ? [content] : []);
+                return ui.frame({ w: 24, h: height, center: true }, folder ? [content] : []);
             }
             function move(event) {
                 if (!dragging || dragging.source !== source) return;
@@ -322,11 +409,12 @@ module.exports = desktop.defineWindow(ctx => {
                 if (folder) animateGap(groups, next);
                 else redraw();
             }
-            const pointer = ui.surface({ key: 'pointer/' + key, label: name, w: 24, h: rowHeight, pin: { left: 0, top: 0 },
+            const pointer = ui.surface({ key: 'pointer/' + key, label: name, w: 24, h: height, pin: { left: 0, top: 0 },
                 onPointerDown: bind(event => {
                     if (event.button !== 'left') return;
                     const area = layout.find(a => a.group.project.id === id);
-                    const relative = folder ? 0 : (area.group.rows.indexOf(entry) + 1) * rowHeight - offset(area.group);
+                    const rowIndex = folder ? 0 : area.group.rows.indexOf(entry);
+                    const relative = folder ? 0 : rowHeight + rowIndex * chatHeight - offset(area.group);
                     dragging = { source, folder, id, top: area.top + relative - (scroll.tree || 0), start: event.y, startX: event.x };
                     target = null;
                 }),
@@ -343,7 +431,7 @@ module.exports = desktop.defineWindow(ctx => {
                     if (hit) data.drop(groups, source, hit.id, hit.anchor, hit.placement);
                 }),
             });
-            return ui.frame({ key, w: 24, h: rowHeight, center: true, cursor: 'grab', help: text('drag') }, [content, pointer]);
+            return ui.frame({ key, w: 24, h: height, center: true, cursor: 'grab', help: text('drag') }, [content, pointer]);
         }
 
         function marker(children) {
@@ -358,7 +446,7 @@ module.exports = desktop.defineWindow(ctx => {
                 target.id === id && target.anchor === (entry && entry.key)) {
                 marker(children);
             }
-            return ui.frame({ key, w: 'full', h: rowHeight }, children);
+            return ui.frame({ key, w: 'full', h: entry ? chatHeight : rowHeight }, children);
         }
 
         function chatLine(entry, parent) {
@@ -366,26 +454,51 @@ module.exports = desktop.defineWindow(ctx => {
             const name = chat.title || text('untitled');
             const id = JSON.stringify(entry.key);
             const label = state === 'idle' ? name : name + ' · ' + text(state);
-            const parts = [ui.text(name, Object.assign({}, type, {
-                help: label, color: active ? 'text-strong' : 'text-faint', hoverGroupColor: 'text-strong',
+            const when = chat.updated || chat.created || 0;
+            const age = shortAge(now, when);
+            const hostKey = host(chat);
+            const serverText = serverNames[hostKey] || hostKey;
+            const metaColor = active ? 'text-muted' : 'text-faint';
+            const titleColor = active ? 'text-strong' : state === 'unread' ? 'text-muted' : 'text-faint';
+            const line1Parts = [ui.text(name, Object.assign({}, type, {
+                help: label, color: titleColor,
             }))];
-            if (state !== 'idle') parts.push(ui.frame({ w: 16, h: 16, center: true }, [indicator(state, text(state))]));
-            const line = ui.frame({ direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight,
-                role: 'button', label, pr: 8, gap: 8,
+            if (state !== 'idle') {
+                line1Parts.push(ui.frame({ key: 'status/' + id, w: 16, h: 16, center: true, shrink: false }, [
+                    indicator(state, text(state)),
+                ]));
+            }
+            const line2Parts = [];
+            if (serverText) {
+                line2Parts.push(ui.text(serverText, Object.assign({}, meta, {
+                    key: 'server', color: metaColor, grow: 1, shrink: true, minW: 0, fadeOut: true, help: serverText,
+                })));
+            }
+            if (age) {
+                line2Parts.push(ui.text(age, Object.assign({}, meta, {
+                    key: 'time', color: metaColor, tabular: true, shrink: false,
+                })));
+            }
+            const lines = ui.frame({
+                key: 'chat-main/' + id, direction: 'col', grow: 1, shrink: true, minW: 0, h: chatHeight,
+                pt: 6, pb: 6, gap: 3, pr: 8, role: 'button', label,
                 onPress: bind(() => menu.visit(chat)),
-            }, parts);
+            }, [
+                ui.row({ key: 'line1', w: 'full', h: 16, gap: 6, align: 'center' }, line1Parts),
+                ui.row({ key: 'line2', w: 'full', h: 16, gap: 8, align: 'center' }, line2Parts),
+            ]);
             return destination(parent, entry, [ui.frame(Object.assign({}, button, {
-                key: 'chat/' + id, role: 'group', label, px: 0, gap: 0, pl: 8, selected: active,
+                key: 'chat/' + id, role: 'group', label, px: 0, pl: 8, gap: 0, h: chatHeight, selected: active,
                 onContextMenu: bind(event => menu.chatMenu(event, entry, parent)),
-            }), [handle(parent, entry, name, grip()), line])]);
+            }), [handle(parent, entry, name, grip()), lines])]);
         }
 
         const lifted = dragging && dragging.preview && groups.find(g => g.project.id === dragging.id);
         function section(group) {
             const { project, rows, closed } = group;
             const id = project.id;
-            const folder = ui.icon('folder', { size: 16, color: closed ? 'icon-weak' : 'icon-strong' });
-            const header = [ui.text(project.name, Object.assign({}, type, { color: 'text-strong', help: project.name }))];
+            const folder = ui.icon('folder', { size: 16, color: 'icon-weak' });
+            const header = [ui.text(project.name, Object.assign({}, type, { color: 'text-muted', help: project.name }))];
             if (closed && group.signal !== 'idle') header.push(indicator(group.signal, text(group.signal)));
             const props = Object.assign({}, button, {
                 key: 'project/' + id, role: 'group', px: 0, pl: 4, gap: 4,
@@ -411,14 +524,16 @@ module.exports = desktop.defineWindow(ctx => {
             }
             const contents = [destination(id, null, [ui.frame(props, controls)])];
             if (!closed) {
-                if (!rows.length) contents.push(ui.text(text('empty'), { pl: 32, size: 12, color: 'text-muted', h: rowHeight, py: 4 }));
+                if (!rows.length) {
+                    contents.push(ui.text(text('empty'), { key: 'empty/' + id, pl: 32, size: 12, color: 'text-muted', h: rowHeight, py: 4 }));
+                }
                 if (rows.length <= limit) {
                     for (const item of rows) contents.push(chatLine(item, id));
                 } else {
                     const selected = rows.findIndex(item => item.active);
                     contents.push(ui.virtualList({
-                        key: 'stream/' + id, w: 'full', h: limit * rowHeight, shrink: false,
-                        estimatedRowHeight: rowHeight, count: rows.length, version,
+                        key: 'stream/' + id, w: 'full', h: limit * chatHeight, shrink: false,
+                        estimatedRowHeight: chatHeight, count: rows.length, version,
                         onScroll: bind(event => { scroll[id] = event.y; }),
                         rowKey: i => JSON.stringify(rows[i].key), renderRow: i => chatLine(rows[i], id),
                         scrollToIndex: selected < 0 ? undefined : selected,
@@ -427,14 +542,17 @@ module.exports = desktop.defineWindow(ctx => {
             }
             return ui.col({ key: 'group/' + id, w: 'full', offset: { x: 0, y: offsets[id] || 0 } }, contents);
         }
+        const treeItems = groups.length ? groups.map(section) : [
+            ui.text(text('empty'), { key: 'empty-projects', pl: 8, size: 12, color: 'text-muted', h: rowHeight }),
+        ];
         const children = [heading,
             ui.col({ key: 'tree', scrollY: true, gap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
-                onScroll: bind(event => { scroll.tree = event.y; }) }, groups.map(section)),
+                onScroll: bind(event => { scroll.tree = event.y; }) }, treeItems),
         ];
         // Keep the captured surface stationary. Only the floating heading follows the pointer.
         if (lifted) {
-            const preview = [ui.icon('folder', { size: 16, color: 'icon-strong' }),
-                ui.text(lifted.project.name, Object.assign({}, type, { color: 'text-strong' }))];
+            const preview = [ui.icon('folder', { size: 16, color: 'icon-weak' }),
+                ui.text(lifted.project.name, Object.assign({}, type, { color: 'text-muted' }))];
             if (lifted.signal !== 'idle') preview.push(indicator(lifted.signal, text(lifted.signal)));
             children.push(ui.frame({ key: 'moving-project', direction: 'row', align: 'center',
                 pin: { top: rowHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,

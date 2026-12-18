@@ -62,6 +62,8 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
         groups.sort((a, b) => b.updated - a.updated);
         groups.push(unassigned);
     }
+    const last = groups[groups.length - 1];
+    if (last && last.project.id === inbox && last.rows.length === 0) groups.pop();
     return groups;
 }
 

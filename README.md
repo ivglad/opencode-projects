@@ -6,11 +6,13 @@ Sidebar plugin for OpenCode Desktop (contract 1.21). Projects group chats from d
 
 ## Benefits
 
-- All chats from every connected server in one sidebar.
-- Projects are simple chat groups: rename, delete, and reorder them, and move chats without changing working directories.
+- All chats from every listed server in one sidebar, with each chat's server name shown below its title.
+- Projects are simple chat groups that may contain chats from different servers: rename, delete, and reorder them without changing working directories.
 - Manual ordering with drag and drop: drag folders by their icon and chats by the handle that appears on hover.
-- Two sorting modes, manual and recently updated, configured separately for projects and chats.
-- Status at a glance: permission requests and questions share one attention dot, errors use a red dot, and collapsed folders show their most important status.
+- Sorting modes, manual and recently updated, configured globally and separately for each folder.
+- Native-like styling: muted folder labels, two-line chat rows, compact age labels (`now`, `5m`, `2h`, `3d`), status dots, and the Soft Radar activity indicator for running chats.
+- Status at a glance: permission requests and questions share an attention dot, errors use a red dot that clears once the chat has been viewed, unread replies use a blue dot, and collapsed folders show their most important status.
+- "Unassigned" appears only when at least one chat belongs to it.
 - JSON export through the system save dialog.
 - Interface and documentation in English, with Russian localization included.
 
@@ -20,15 +22,15 @@ Copy the contents of `plugin/` into `plugins/opencode-projects/` in the Desktop 
 
 ## Panel behavior
 
-Click a project name to expand up to ten chats; longer lists scroll. Click the "Projects" heading to collapse the whole panel. Panel height is limited to 800 points.
+Click a project name to expand up to ten chats; longer lists scroll inside the folder. Click the "Projects" heading to collapse the whole panel. Panel height is limited to 520 points, leaving room beneath it for the native two-line rows and at least five visible Recent chats in the standard window.
 
-Permission requests and questions show a shared attention dot, errors show a red dot. A collapsed folder shows its most important status. The contract does not expose read status.
+Folder names use the muted native section-label color, and running chats show the same 5x5 dot-matrix activity indicator as desktop rows. Each chat row has a title line and a metadata line with its server and last-update age.
 
 ## Moving chats
 
-In manual mode, drag a folder by its icon; neighboring folders part at the insertion point. Drag a chat by the handle that appears to the left of its name on hover; a thin line marks the insertion point. Drop a chat on a project header to make it first. "Unassigned" always stays at the bottom.
+In manual mode, drag a folder by its icon; neighboring folders part at the insertion point. Drag a chat by the handle that appears to the left of its title on hover; a thin neutral line marks the insertion point. Drop a chat on a project header to make it first. "Unassigned" stays at the bottom when it has chats.
 
-The menu next to the plus button or the context menu on the "Projects" heading opens separate project and chat order settings. With recently updated sorting, the newest chats and projects with the newest chat come first. Dragging is disabled in this mode; use the context menu to move a chat to another project.
+The menu next to the plus button or the context menu on the "Projects" heading opens global project and chat order settings. The context menu on any folder opens its own "Chat sorting" submenu (Manual or Recently updated). Each folder keeps its own mode; in manual mode its chats can be reordered by dragging, while automatic mode hides drag handles and sorts by update time. A chat can still be dropped into an automatically sorted folder (its header highlights as a target) or moved with the chat context menu.
 
 ## Local setup
 
@@ -48,11 +50,13 @@ node --test test/sidebar.test.cjs
 
 ### Преимущества
 
-- Все чаты со всех подключённых серверов в одной панели.
-- Проекты работают как простые группы чатов: их можно переименовывать, удалять и менять их порядок, а чаты переносить без смены рабочего каталога.
+- Все чаты со всех перечисленных серверов в одной панели; под названием каждого чата показано имя его сервера.
+- Проекты работают как простые группы чатов и могут содержать чаты с разных серверов: их можно переименовывать, удалять и менять их порядок без смены рабочего каталога.
 - Ручной порядок задаётся перетаскиванием: папки тянут за значок, чаты за ручку, которая появляется при наведении.
-- Два режима сортировки, ручной и по последнему обновлению, настраиваются отдельно для проектов и чатов.
-- Статусы видны сразу: запрос разрешения и вопрос отмечены общей точкой внимания, ошибка красной точкой, а свёрнутая папка показывает самый важный статус.
+- Два режима сортировки, ручной и по последнему обновлению, настраиваются глобально и отдельно для каждой папки.
+- Оформление в стиле нативного сайдбара: приглушённые названия папок, двухстрочные чаты, компактные подписи времени (`now`, `5m`, `2h`, `3d`), точки статусов и точечный индикатор Soft Radar у работающих чатов.
+- Статусы видны сразу: запрос разрешения и вопрос отмечены общей точкой внимания, ошибка красной точкой, которая сбрасывается после просмотра чата, непрочитанный ответ — синей точкой, а свёрнутая папка показывает самый важный статус.
+- Раздел «Без проекта» показывается, только если в нём есть хотя бы один чат.
 - Экспорт в JSON через системный диалог сохранения.
 - Интерфейс и документация на английском, русская локализация прилагается.
 
@@ -62,17 +66,15 @@ node --test test/sidebar.test.cjs
 
 ### Поведение панели
 
-Клик по названию проекта раскрывает до десяти чатов, длинный список прокручивается. Клик по заголовку «Проекты» сворачивает панель целиком. Высота панели ограничена 600 точками: в штатном боковом меню остаётся место для системных кнопок, заголовка «Недавние» и как минимум пяти их строк.
+Клик по названию проекта раскрывает до десяти чатов; длинный список прокручивается внутри папки. Клик по заголовку «Проекты» сворачивает панель целиком. Высота панели ограничена 520 точками: в штатном окне под ней остаётся место для нативных двухстрочных строк и как минимум пяти видимых чатов в «Недавних».
 
-Запрос разрешения и вопрос показываются общей точкой внимания, ошибка красной точкой (после просмотра чата она сбрасывается), непрочитанный завершённый ответ — синей точкой. В свёрнутой папке виден самый важный статус. Статусы непрочитанного и ошибки сверяются с серверными отметками просмотра.
+Названия папок используют приглушённый цвет заголовков нативного сайдбара, а у работающих чатов показывается такой же точечный индикатор 5×5, как в строках OpenCode Desktop. Каждая строка чата состоит из названия и второй строки с сервером и временем последнего обновления.
 
 ### Перемещение чатов
 
-В ручном режиме папку тянут за значок, соседние папки раздвигаются в месте вставки. У чата ручка появляется слева от названия при наведении, а место вставки показывает тонкая линия. Чат, отпущенный на заголовке проекта, становится первым. Раздел «Без проекта» всегда внизу.
+В ручном режиме папку тянут за значок, соседние папки плавно раздвигаются в месте вставки. У чата ручка появляется слева от названия при наведении, а место вставки показывает тонкая нейтральная линия. Чат, отпущенный на заголовке проекта, становится первым. Раздел «Без проекта» всегда внизу, когда в нём есть чаты.
 
-Меню рядом с кнопкой плюса или правый клик по заголовку «Проекты» открывают настройки порядка проектов и общий режим для всех чатов. При сортировке по обновлению сверху идут чаты с самой свежей перепиской и проекты с самым свежим чатом.
-
-Правый клик по отдельной папке открывает её настройки: «Сортировка чатов» → «Вручную» или «По обновлению». У каждой папки свой режим, не зависящий от остальных. В ручном режиме её чаты можно переставлять перетаскиванием, в автоматическом ручки скрыты и порядок обновляется по дате переписки. Перенести чат в автоматически сортируемую папку можно перетаскиванием с подсветкой её заголовка или через контекстное меню самого чата.
+Меню рядом с кнопкой плюса или правый клик по заголовку «Проекты» открывают общие настройки порядка проектов и чатов. Правый клик по отдельной папке открывает её собственное подменю «Сортировка чатов» (вручную или по обновлению). У каждой папки свой режим: в ручном её чаты можно переставлять перетаскиванием, в автоматическом ручки скрыты, а порядок обновляется по дате переписки. Чат по-прежнему можно перетащить в автоматически сортируемую папку (её заголовок подсветится как цель) или перенести через контекстное меню самого чата.
 
 ### Локальная настройка
 
