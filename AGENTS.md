@@ -38,8 +38,11 @@ Use Conventional Commits in English:
 
 `version` in `plugin/plugin.toml` is the only version source. GitHub Releases are tag-driven:
 
-1. Bump `version` in `plugin/plugin.toml`, update `README.md` if user-visible behavior changed, and commit (`chore(release): 1.4.0`).
-2. Create and push the matching tag: `git tag v1.4.0 && git push origin main --tags`.
+- During ordinary development keep `version` equal to the latest released tag. Do not bump it in feature, fix, docs, test, style or refactor commits.
+- Decide the next version only when preparing a release, then bump it once in the dedicated `chore(release): X.Y.Z` commit. Batch unreleased changes into that one release; never bump per change or jump several minor/major versions at once.
+
+1. Bump `version` in `plugin/plugin.toml`, update `README.md` if user-visible behavior changed, and commit (`chore(release): 1.5.0`).
+2. Create and push the matching tag: `git tag v1.5.0 && git push origin main --tags`.
 3. `.github/workflows/release.yml` runs the tests, checks that tag `vX.Y.Z` equals the `plugin.toml` version, packs `opencode-projects/` from `plugin/`, and creates the GitHub Release with generated notes plus `opencode-projects-vX.Y.Z.zip`.
 
 Published tags stay fixed; ship fixes as a new patch version. Generated notes read commit subjects, so keep them Conventional Commits in English.
