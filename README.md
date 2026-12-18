@@ -29,7 +29,9 @@ Click a server or project name to collapse or expand it. The plus button on a se
 
 ## Moving chats and projects
 
-In manual servers mode, drag a server's icon to reorder servers; a neutral line marks the insertion edge. In manual projects mode, drag a project's folder icon to reorder it inside its server; neighboring projects part at the insertion point. In manual chats mode for a project, drag a chat by the hover grip handle; a thin neutral line marks the insertion point. Drop a chat on a project header to make it first, or onto another project of the same server. Cross-server moves are rejected; use the chat context menu to move a chat only between projects of its own server.
+All three drag interactions share the same animated style: the dragged item dims, a transparent preview follows the cursor, and neighboring rows part smoothly around the insertion seam.
+
+In manual servers mode, drag a server's icon to reorder servers. In manual projects mode, drag a project's folder icon to reorder it inside its server. In manual chats mode for a project, drag a chat by the hover grip handle; drop it on a project header to make it first, or onto another project of the same server. Cross-server moves are rejected; use the chat context menu to move a chat only between projects of its own server.
 
 The sliders button in the Projects header (and right-click on the heading) opens the localized list options menu. It contains submenu rows for Server, Project and Chat sorting, each displaying the current Manual or Recent value. Each project's context menu opens "Chat sorting" for that project alone. In recent mode drag handles are hidden and items sort by recent activity or update time; in manual mode their order is persisted.
 
@@ -74,7 +76,9 @@ node --test test/sidebar.test.cjs
 
 ### Перемещение чатов и проектов
 
-В ручном режиме серверов потяните за иконку сервера, чтобы изменить порядок серверов; край вставки показывает нейтральная линия. В ручном режиме проектов потяните за иконку папки, чтобы переставить проект внутри его сервера; соседние проекты плавно раздвигаются в месте вставки. В ручном режиме чатов потяните чат за ручку слева от названия; место вставки показывает тонкая нейтральная линия. Чат, отпущенный на заголовке проекта, становится первым; также его можно перетащить в другой проект того же сервера. Между серверами перенос запрещён; через контекстное меню чата доступны только проекты его сервера.
+Все три перетаскивания оформлены одинаково: перетаскиваемый элемент приглушается, прозрачный предпросмотр следует за курсором, а соседние строки плавно расходятся вокруг места вставки.
+
+В ручном режиме серверов потяните за иконку сервера, чтобы изменить порядок серверов. В ручном режиме проектов потяните за иконку папки, чтобы переставить проект внутри его сервера. В ручном режиме чатов потяните чат за ручку слева от названия; отпустите на заголовке проекта, чтобы сделать его первым, или на другом проекте того же сервера. Между серверами перенос запрещён; через контекстное меню чата доступны только проекты его сервера.
 
 Кнопка с ползунками в заголовке «Проекты» (и правый клик по заголовку) открывает локализованное меню параметров списка. В нём строки-подменю для сортировки серверов, проектов и чатов; у каждой показано текущее значение «Вручную» или «Недавние». Правый клик по проекту открывает «Сортировку чатов» только для этого проекта. В режиме «Недавние» ручки скрыты, а порядок задаётся недавней активностью или временем обновления; в ручном он сохраняется.
 

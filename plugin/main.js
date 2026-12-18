@@ -210,38 +210,31 @@ module.exports = desktop.defineWindow(ctx => {
 
     // Interpolate visual translations only. The pointer's own row and all
     // layout boxes stay fixed, including during rapid changes of direction.
-    function animateGap(servers, hit) {
+    function animateOffsets(nextTo) {
         if (timer !== null) clearTimeout(timer);
         timer = null;
         const from = offsets;
-        const to = Object.create(null);
-        const server = hit && dragging ? servers.find(node => node.key === dragging.serverKey) : null;
-        const items = server ? server.projects : [];
-        const seam = hit && server ? items.findIndex(group => group.project.id === hit.id) : -1;
-        if (seam >= 0) {
-            for (let i = 0; i < items.length; i++) {
-                const id = items[i].project.id;
-                if (dragging.source === 'folder:' + id) continue;
-                const above = i < seam;
-                const distance = above ? seam - i - 1 : i - seam;
-                if (distance > 1 || (above && i === 0) || (!above && id === inbox)) continue;
-                to[id] = (above ? -1 : 1) * separation * (distance ? 0.4 : 1);
-            }
+        const to = nextTo || Object.create(null);
+        const keys = Object.keys(from).concat(Object.keys(to));
+        if (!keys.length) {
+            offsets = Object.create(null);
+            return;
         }
         const start = clock.Now();
         const reduced = app.ReducedMotion();
         function tick() {
             const t = reduced ? 1 : Math.min(1, Math.max(0, clock.Now() - start) / duration);
             const ease = 1 - (1 - t) ** 3;
-            offsets = Object.create(null);
-            for (const node of servers) {
-                for (const group of node.projects) {
-                    const id = group.project.id;
-                    const a = from[id] || 0;
-                    const b = to[id] || 0;
-                    if (a || b) offsets[id] = a + (b - a) * ease;
-                }
+            const next = Object.create(null);
+            const seen = Object.create(null);
+            for (const key of keys) {
+                if (seen[key]) continue;
+                seen[key] = true;
+                const a = from[key] || 0;
+                const b = to[key] || 0;
+                if (a || b) next[key] = a + (b - a) * ease;
             }
+            offsets = next;
             timer = t < 1 ? setTimeout(tick, 16) : null;
             motion.Fire();
         }
@@ -481,6 +474,63 @@ module.exports = desktop.defineWindow(ctx => {
             };
         }
 
+        function projectGapTargets(hit) {
+            const to = Object.create(null);
+            if (!hit || !dragging) return to;
+            const server = servers.find(node => node.key === dragging.serverKey);
+            const items = server ? server.projects : [];
+            const seam = items.findIndex(group => group.project.id === hit.id);
+            if (seam < 0) return to;
+            for (let i = 0; i < items.length; i++) {
+                const id = items[i].project.id;
+                if (dragging.source === 'folder:' + id) continue;
+                const above = i < seam;
+                const distance = above ? seam - i - 1 : i - seam;
+                if (distance > 1 || (above && i === 0) || (!above && id === inbox)) continue;
+                to[id] = (above ? -1 : 1) * separation * (distance ? 0.4 : 1);
+            }
+            return to;
+        }
+
+        function serverGapTargets(hit) {
+            const to = Object.create(null);
+            if (!hit || !hit.server || !dragging) return to;
+            const targetIndex = servers.findIndex(node => node.key === hit.serverKey);
+            if (targetIndex < 0) return to;
+            const seam = targetIndex + (hit.placement === 'after' ? 1 : 0);
+            for (let i = 0; i < servers.length; i++) {
+                const node = servers[i];
+                if (node.key === dragging.id) continue;
+                const above = i < seam;
+                const distance = above ? seam - i - 1 : i - seam;
+                if (distance > 1 || (above && i === 0)) continue;
+                to['server:' + node.key] = (above ? -1 : 1) * separation * (distance ? 0.4 : 1);
+            }
+            return to;
+        }
+
+        function chatGapTargets(hit, sourceKey) {
+            const to = Object.create(null);
+            if (!hit || !hit.anchor || !hit.serverKey || !dragging) return to;
+            const server = servers.find(node => node.key === hit.serverKey);
+            if (!server) return to;
+            const group = server.projects.find(item => item.project.id === hit.id);
+            if (!group) return to;
+            const anchorIndex = group.rows.findIndex(row => row.key === hit.anchor);
+            if (anchorIndex < 0) return to;
+            const shown = shownCount(group);
+            const seam = anchorIndex + (hit.placement === 'after' ? 1 : 0);
+            for (let i = 0; i < shown; i++) {
+                const row = group.rows[i];
+                if (row.key === sourceKey) continue;
+                const above = i < seam;
+                const distance = above ? seam - i - 1 : i - seam;
+                if (distance > 1 || (above && i === 0)) continue;
+                to['chat:' + row.key] = (above ? -1 : 1) * separation * (distance ? 0.4 : 1);
+            }
+            return to;
+        }
+
         function handle(group, entry, name, content) {
             const folder = !entry;
             const source = folder ? 'folder:' + group.project.id : 'chat:' + entry.key;
@@ -493,21 +543,18 @@ module.exports = desktop.defineWindow(ctx => {
             }
             function move(event) {
                 if (!dragging || dragging.source !== source) return;
-                if (folder) {
-                    const x = event.x - dragging.startX;
-                    const y = event.y - dragging.start;
-                    if (!dragging.preview && x * x + y * y < 16) return;
-                    dragging.preview = { x, y };
-                }
+                const dx = event.x - dragging.startX;
+                const dy = event.y - dragging.start;
+                if (!dragging.preview && dx * dx + dy * dy < 16) return;
+                dragging.preview = { x: dx, y: dy };
                 const next = locate(event);
                 if (next === target || (next && target && next.id === target.id && next.anchor === target.anchor &&
                     next.placement === target.placement && next.serverKey === target.serverKey)) {
-                    if (folder) motion.Fire();
+                    motion.Fire();
                     return;
                 }
                 target = next;
-                if (folder) animateGap(servers, next);
-                else redraw();
+                animateOffsets(folder ? projectGapTargets(next) : chatGapTargets(next, entry.key));
             }
             const pointer = ui.surface({ key: 'pointer/' + key, label: name, w: 24, h: rowHeight,
                 pin: { left: 0, top: 0 },
@@ -523,17 +570,21 @@ module.exports = desktop.defineWindow(ctx => {
                         top: area.top + relative - (scroll.tree || 0),
                         start: event.y, startX: event.x,
                     };
+                    if (!folder) {
+                        dragging.title = name;
+                        dragging.signal = entry.signal;
+                    }
                     target = null;
                 }),
                 onPointerMove: bind(move),
                 onPointerUp: bind(event => {
                     if (!dragging || dragging.source !== source) return;
                     // Commit the visible seam, not a second hit test mid-animation.
-                    const hit = folder ? (event.cancelled ? null : target)
-                        : event.cancelled || Math.abs(event.y - dragging.start) < 4 ? null : locate(event);
+                    const hit = event.cancelled || !dragging.preview ? null
+                        : folder ? target : locate(event);
                     dragging = null;
                     target = null;
-                    if (folder) animateGap(servers, null);
+                    animateOffsets(null);
                     redraw();
                     if (hit) data.drop(servers, source, hit.id, hit.anchor, hit.placement, hit.serverKey);
                 }),
@@ -548,11 +599,18 @@ module.exports = desktop.defineWindow(ctx => {
             const source = 'server:' + node.key;
             function move(event) {
                 if (!dragging || dragging.source !== source) return;
+                const dx = event.x - dragging.startX;
+                const dy = event.y - dragging.start;
+                if (!dragging.preview && dx * dx + dy * dy < 16) return;
+                dragging.preview = { x: dx, y: dy };
                 const next = locateServer(dragging.top + event.y + (scroll.tree || 0));
                 if (next === target || (next && target &&
-                    next.serverKey === target.serverKey && next.placement === target.placement)) return;
+                    next.serverKey === target.serverKey && next.placement === target.placement)) {
+                    motion.Fire();
+                    return;
+                }
                 target = next;
-                redraw();
+                animateOffsets(serverGapTargets(next));
             }
             const pointer = ui.surface({ key: 'pointer/server/' + node.key, label: node.name,
                 w: 24, h: rowHeight, pin: { left: 0, top: 0 },
@@ -561,8 +619,8 @@ module.exports = desktop.defineWindow(ctx => {
                     const entry = serverLayout.find(item => item.key === node.key);
                     if (!entry) return;
                     dragging = {
-                        server: true, source, id: node.key, top: entry.top - (scroll.tree || 0),
-                        start: event.y, startX: event.x,
+                        server: true, source, id: node.key, name: node.name,
+                        top: entry.top - (scroll.tree || 0), start: event.y, startX: event.x,
                     };
                     target = null;
                 }),
@@ -570,10 +628,11 @@ module.exports = desktop.defineWindow(ctx => {
                 onPointerUp: bind(event => {
                     if (!dragging || dragging.source !== source) return;
                     const sourceKey = dragging.id;
-                    const hit = event.cancelled ? null
+                    const hit = event.cancelled || !dragging.preview ? null
                         : locateServer(dragging.top + event.y + (scroll.tree || 0));
                     dragging = null;
                     target = null;
+                    animateOffsets(null);
                     redraw();
                     if (hit) data.moveServer(servers.map(item => item.key), sourceKey, hit.serverKey, hit.placement);
                 }),
@@ -582,20 +641,12 @@ module.exports = desktop.defineWindow(ctx => {
                 cursor: 'grab', help: text('drag') }, [content, pointer]);
         }
 
-        function marker(children) {
-            const pin = { left: 30, right: 6 };
-            if (target.placement === 'before') pin.top = 0;
-            else pin.bottom = 0;
-            children.push(ui.box({ key: 'insert', pin, h: 2, radius: 1, fill: 'text-base' }));
-        }
-
         function destination(id, entry, children) {
             const key = entry ? 'row/' + JSON.stringify(entry.key) : 'header/' + id;
-            if (target && !target.folder && target.placement !== 'inside' && target.anchor != null &&
-                target.id === id && target.anchor === (entry && entry.key)) {
-                marker(children);
-            }
-            return ui.frame({ key, w: 'full', h: rowHeight }, children);
+            return ui.frame({
+                key, w: 'full', h: rowHeight,
+                offset: { x: 0, y: entry ? offsets['chat:' + entry.key] || 0 : 0 },
+            }, children);
         }
 
         function chatLine(entry, group) {
@@ -623,8 +674,10 @@ module.exports = desktop.defineWindow(ctx => {
                 direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight,
                 role: 'button', label, pr: 8, gap: 6, onPress: bind(() => menu.visit(chat)),
             }, parts);
+            const source = dragging && dragging.source === 'chat:' + entry.key;
             return destination(group.project.id, entry, [ui.frame(Object.assign({}, button, {
                 key: 'chat/' + id, role: 'group', label, px: 0, pl: 8, gap: 0, h: rowHeight, selected: active,
+                opacity: source ? 0.18 : 1,
                 onContextMenu: bind(event => menu.chatMenu(event, entry, group)),
             }), [handle(group, entry, name, grip()), line])]);
         }
@@ -637,11 +690,12 @@ module.exports = desktop.defineWindow(ctx => {
             if (closed && group.signal !== 'idle') {
                 header.push(indicator(group.signal, text(group.signal), 'group/' + groupKey(group)));
             }
+            const source = dragging && dragging.folder && dragging.id === id;
             const props = Object.assign({}, button, {
                 key: 'project/' + groupKey(group), role: 'group', px: 0, pl: 4, gap: 4,
-                opacity: dragging && dragging.id === id ? 0.18 : 1,
+                opacity: source ? 0.18 : 1,
             });
-            if (dragging && dragging.id === id) delete props.hover;
+            if (source) delete props.hover;
             if (target && !target.folder && target.id === id && target.serverKey === group.serverKey &&
                 target.placement === 'inside') {
                 props.fill = 'surface-hover';
@@ -723,15 +777,9 @@ module.exports = desktop.defineWindow(ctx => {
                     node.closed ? ui.frame({ key: 'server-closed/' + node.key, w: 'full', h: 0 }) :
                         ui.col({ key: 'server-projects/' + node.key, w: 'full', pl: 0, gap }, node.projects.map(section)),
                 ];
-                if (target && target.server && target.serverKey === node.key) {
-                    const pin = { left: 8, right: 8 };
-                    if (target.placement === 'before') pin.top = 0;
-                    else pin.bottom = 0;
-                    serverChildren.push(ui.box({
-                        key: 'server-insert/' + node.key, pin, h: 2, radius: 1, fill: 'text-base',
-                    }));
-                }
-                return ui.frame({ key: 'server/' + node.key, direction: 'col', w: 'full',
+                return ui.frame({
+                    key: 'server/' + node.key, direction: 'col', w: 'full',
+                    offset: { x: 0, y: offsets['server:' + node.key] || 0 },
                     opacity: dragging && dragging.server && dragging.id === node.key ? 0.18 : 1,
                 }, serverChildren);
             });
@@ -739,7 +787,8 @@ module.exports = desktop.defineWindow(ctx => {
                 onScroll: bind(event => { scroll.tree = event.y; }) }, serverNodes));
         }
 
-        const lifted = dragging && dragging.preview ? data.all().find(project => project.id === dragging.id) : null;
+        const lifted = dragging && dragging.folder && dragging.preview
+            ? data.all().find(project => project.id === dragging.id) : null;
         if (lifted) {
             let liftedSignal = 'idle';
             for (const node of servers) {
@@ -756,6 +805,25 @@ module.exports = desktop.defineWindow(ctx => {
                 pin: { top: rowHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,
                 h: rowHeight, px: 8, gap: 8, cursor: 'grabbing',
             }, preview));
+        }
+        if (dragging && dragging.server && dragging.preview) {
+            children.push(ui.frame({ key: 'moving-server', direction: 'row', align: 'center',
+                pin: { top: rowHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,
+                h: rowHeight, px: 8, gap: 8, cursor: 'grabbing',
+            }, [
+                ui.icon('server', { size: 16, color: 'icon-weak' }),
+                ui.text(dragging.name, Object.assign({}, type, { color: 'text-muted' })),
+            ]));
+        }
+        if (dragging && !dragging.folder && !dragging.server && dragging.preview) {
+            const ghost = [ui.text(dragging.title, Object.assign({}, type, { color: 'text-strong' }))];
+            if (dragging.signal && dragging.signal !== 'idle') {
+                ghost.push(indicator(dragging.signal, text(dragging.signal), 'moving/chat'));
+            }
+            children.push(ui.frame({ key: 'moving-chat', direction: 'row', align: 'center',
+                pin: { top: rowHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,
+                h: rowHeight, pl: 32, pr: 8, gap: 6, cursor: 'grabbing',
+            }, ghost));
         }
         return ui.col({ key: 'navigator', maxH: maxHeight, mb: sectionSpacing, w: 'full' }, children);
     }

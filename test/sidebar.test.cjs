@@ -474,11 +474,16 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
         const point = { x: 12, y: (to - from) * 28 + (edge === 'before' ? 6 : 22) };
         source.onPointerDown({ button: 'left', x: 12, y: 14 });
         source.onPointerMove(point);
-        const marker = rowWrapper(to).nodes[1];
-        assert.equal(marker.pin[edge === 'before' ? 'top' : 'bottom'], 0);
-        assert.equal(marker.h, 2);
-        source.onPointerUp(cancel ? { x: 12, y: -800 } : point);
-        assert.equal(rowWrapper(to).nodes.length, 1);
+        ui.advance(20);
+        const ghost = root().nodes.find(node => node.key === 'moving-chat');
+        assert.equal(ghost.nodes[0].value, title(from).value);
+        assert.equal(row(from).opacity, 0.18);
+        assert.notEqual(rowWrapper(to).offset.y, 0, 'rows part around the drop seam');
+        assert.ok(edge === 'before' ? rowWrapper(to).offset.y > 0 : rowWrapper(to).offset.y < 0);
+        source.onPointerUp(cancel ? { x: 12, y: -800, cancelled: true } : point);
+        ui.advance(200);
+        assert.equal(root().nodes.find(node => node.key === 'moving-chat'), undefined);
+        assert.equal(rowWrapper(to).offset.y, 0);
     }
     drag(2, 0, 'before', true);
     assert.equal(title(0).value, 'Topic 0');
@@ -648,11 +653,17 @@ test('rows show servers at the top, age on idle chats, and hide time during stat
     assert.ok(localHandle);
     localHandle.onPointerDown({ button: 'left', x: 12, y: 14 });
     localHandle.onPointerMove({ x: 12, y: -70 });
-    const insertion = serverNode(ui, 'wsl').nodes.find(node => node.key === 'server-insert/wsl');
-    assert.equal(insertion.pin.top, 0);
+    ui.advance(20);
+    const ghost = ui.render().nodes.find(node => node.key === 'moving-server');
+    assert.equal(ghost.nodes[1].value, 'This PC');
+    assert.ok(serverNode(ui, 'wsl').offset.y > 0, 'neighbor server parts with animation');
+    assert.equal(serverNode(ui, 'local').opacity, 0.18);
     localHandle.onPointerUp({ x: 12, y: -70 });
+    ui.advance(200);
+    assert.equal(ui.render().nodes.find(node => node.key === 'moving-server'), undefined);
     assert.deepEqual(values.ordering.serverOrder, ['local', 'wsl']);
     assert.deepEqual(ui.render().nodes[1].nodes.map(node => node.key), ['server/local', 'server/wsl']);
+    assert.equal(ui.render().nodes[1].nodes.every(node => node.offset.y === 0), true);
 });
 
 test('marks refresh paints unread, clears viewed errors, and clears routed chats', async () => {
