@@ -43,8 +43,9 @@ Use Conventional Commits in English:
 - Release completed user-visible work before finishing the task. Bump `version` exactly once per push, no matter how many changes or commits are included: collect all pending changes into one `chore(release): X.Y.Z` commit. Never bump per change and never push more than one version bump in a batch.
 - A task is not done until that single version bump, the release commit, the tag and the GitHub Release are pushed to `origin`. Never push user-visible changes without their one release bump.
 - Version parts are integers and may be multi-digit after the first: `1.9.0` is followed by `1.10.0`, not `2.0.0`. Use semver for the whole batch: features bump minor, fixes bump patch; keep `2.0.0` for actual breaking changes.
+- Every `chore(release): X.Y.Z` commit must have a concise body that lists the changes arriving with the release, derived from the included commits and actual changes. Even when many commits are batched, cover them all briefly in the body instead of leaving it empty or writing only the version.
 
-1. Bump `version` in `plugin/plugin.toml`, update `README.md` if user-visible behavior changed, and commit (`chore(release): X.Y.Z`).
+1. Bump `version` in `plugin/plugin.toml`, update `README.md` if user-visible behavior changed, and commit (`chore(release): X.Y.Z`) with the concise release-changes body.
 2. Create and push the release commit and matching tag together: `git tag vX.Y.Z && git push origin main --tags`.
 3. `.github/workflows/release.yml` runs the tests, checks that tag `vX.Y.Z` equals the `plugin.toml` version, packs `opencode-projects/` from `plugin/`, and creates the GitHub Release with generated notes plus `opencode-projects-vX.Y.Z.zip`.
 4. Verify the workflow succeeded and the GitHub Release for that tag is published before reporting completion.
