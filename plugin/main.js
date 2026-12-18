@@ -1,10 +1,13 @@
 const desktop = require('@opencode/plugin');
 const ui = require('@opencode/ui');
-const { catalog, inbox } = require('./catalog');
+const { catalog, inbox, modeFor, address } = require('./catalog');
 const actions = require('./actions');
 
 const rowHeight = 28;
 const limit = 10;
+// Leaves space beneath Projects for the system actions, the Recent heading
+// and at least five rows of Recent chats in the 1031pt Desktop sidebar.
+const maxHeight = 600;
 const gap = 1;
 const sectionSpacing = 10;
 const separation = 5;
@@ -15,7 +18,7 @@ const button = { h: rowHeight, direction: 'row', align: 'center', role: 'button'
 
 function indicator(state, hint) {
     if (state === 'busy') return ui.loader({ size: 14, help: hint, label: hint });
-    const color = state === 'error' ? 'status-danger' : 'status-warning';
+    const color = state === 'error' ? 'status-danger' : state === 'unread' ? 'accent' : 'status-warning';
     return ui.box({ w: 7, h: 7, radius: 3.5, fill: color, help: hint, label: hint, shrink: false });
 }
 
@@ -33,6 +36,8 @@ module.exports = desktop.defineWindow(ctx => {
     const motion = ctx.CreateSignal();
     const clock = ctx.GetService('System');
     const app = ctx.GetService('App');
+    const api = ctx.GetService('Server');
+    const serversService = ctx.GetService('Servers');
     const redraw = () => signal.Fire();
     const data = catalog(ctx.GetService('Store'), () => ctx.GetService('System').RandomId());
     const menu = actions(ctx, data, text);
@@ -43,6 +48,105 @@ module.exports = desktop.defineWindow(ctx => {
     let offsets = Object.create(null);
     let timer = null;
     let snapshot = null;
+    let marks = Object.create(null);
+    let marksTimer = null;
+    let marksGeneration = 0;
+    const lastBusy = new Map();
+
+    function serverKey(key) {
+        return !key || key === 'sidecar' ? 'local' : key;
+    }
+
+    // Plugin API 1.21 has SessionStatus without viewed/unread marks.
+    // Read the same server timestamps native Recent uses: unread replies get
+    // a blue dot, unseen failures red, and already-read failures clear.
+    async function refreshMarks() {
+        if (!serversService || typeof serversService.List !== 'function' || !api) return;
+        let keys;
+        try {
+            keys = (serversService.List() || []).map(server => server && server.key).filter(Boolean);
+            keys = keys.filter((key, index) => keys.indexOf(key) === index);
+        } catch (_) {
+            return;
+        }
+        if (!keys.length) return;
+        const generation = ++marksGeneration;
+        const answers = await Promise.all(keys.map(async key => {
+            try {
+                const answer = await api.RequestAsync('GET', '/api/session?archived=false&limit=1000',
+                    undefined, { server: key, timeout: 30 });
+                if (!answer || !answer.ok || !answer.json || !Array.isArray(answer.json.data)) {
+                    return { key, sessions: null };
+                }
+                return { key, sessions: answer.json.data };
+            } catch (_) {
+                return { key, sessions: null };
+            }
+        }));
+        if (generation !== marksGeneration) return;
+        const next = Object.create(null);
+        const fetched = Object.create(null);
+        for (const answer of answers) {
+            if (answer.sessions) fetched[serverKey(answer.key)] = true;
+        }
+        for (const key of Object.keys(marks)) {
+            const hostPart = key.slice(0, key.indexOf('\0'));
+            if (!fetched[hostPart]) next[key] = marks[key];
+        }
+        for (const answer of answers) {
+            if (!answer.sessions) continue;
+            const hostPart = serverKey(answer.key);
+            for (const session of answer.sessions) {
+                const time = session && session.time;
+                if (!session || !session.id || !time || time.idle == null) continue;
+                const unread = time.viewed == null || time.idle > time.viewed;
+                const failed = session.outcome === 'failed';
+                next[hostPart + '\0' + session.id] = failed
+                    ? unread ? 'error' : 'read'
+                    : unread ? 'unread' : 'read';
+            }
+        }
+        const signature = map => Object.keys(map).sort().map(key => key + '=' + map[key]).join('\n');
+        const before = signature(marks);
+        const after = signature(next);
+        marks = next;
+        if (before !== after) redraw();
+    }
+
+    function scheduleMarks(delay) {
+        if (!serversService || typeof serversService.List !== 'function' || !api) return;
+        if (marksTimer !== null) clearTimeout(marksTimer);
+        marksTimer = setTimeout(() => {
+            marksTimer = null;
+            refreshMarks().catch(() => {});
+        }, delay);
+    }
+
+    function seedBusy() {
+        try {
+            const all = sessions.List({ server: '*' }) || [];
+            const chats = all.length ? all : sessions.List() || [];
+            for (const chat of chats) {
+                if (chat && chat.id) lastBusy.set(address(chat), !!chat.busy);
+            }
+        } catch (_) { /* Optional warm-up; live transitions still update the map. */ }
+    }
+
+    function detectBusyEnd() {
+        let ended = false;
+        try {
+            const all = sessions.List({ server: '*' }) || [];
+            const chats = all.length ? all : sessions.List() || [];
+            for (const chat of chats) {
+                if (!chat || !chat.id) continue;
+                const key = address(chat);
+                const busy = !!chat.busy;
+                if (lastBusy.get(key) && !busy) ended = true;
+                lastBusy.set(key, busy);
+            }
+        } catch (_) { /* A transient list failure will be caught by the next change. */ }
+        return ended;
+    }
 
     // Interpolate visual translations only. The pointer's own row and all
     // layout boxes stay fixed, including during rapid changes of direction.
@@ -83,9 +187,32 @@ module.exports = desktop.defineWindow(ctx => {
     try { seed = require('./local'); } catch (_) { /* Optional, machine-local project binding. */ }
     data.initialize(seed);
     data.watch(redraw);
-    sessions.Changed.Connect(redraw);
-    sessions.RoutedChanged.Connect(redraw);
+    sessions.Changed.Connect(session => {
+        redraw();
+        let ended = false;
+        if (session && session.id) {
+            const key = address(session);
+            const busy = !!session.busy;
+            const wasBusy = lastBusy.get(key);
+            lastBusy.set(key, busy);
+            ended = wasBusy && !busy;
+        } else {
+            ended = detectBusyEnd();
+        }
+        if (ended) scheduleMarks(180);
+    });
+    sessions.RoutedChanged.Connect(() => {
+        redraw();
+        scheduleMarks(280);
+    });
     locale.Changed.Connect(redraw);
+    if (serversService && serversService.Changed && typeof serversService.Changed.Connect === 'function') {
+        serversService.Changed.Connect(() => {
+            scheduleMarks(120);
+        });
+    }
+    seedBusy();
+    scheduleMarks(0);
 
     function render(view) {
         const bind = fn => view.Handler(fn);
@@ -96,7 +223,7 @@ module.exports = desktop.defineWindow(ctx => {
         if ((!dragging && timer === null) || !snapshot || snapshot.version !== version) {
             const servers = sessions.List({ server: '*' }) || [];
             const chats = servers.length ? servers : sessions.List() || [];
-            snapshot = { version, groups: data.read(chats, sessions.Routed(), text('inbox')), order: data.settings() };
+            snapshot = { version, groups: data.read(chats, sessions.Routed(), text('inbox'), marks), order: data.settings() };
         }
         const { groups, order } = snapshot;
         async function sorting(event) {
@@ -151,13 +278,19 @@ module.exports = desktop.defineWindow(ctx => {
             const y = dragging.top + event.y + (scroll.tree || 0);
             if (event.x < -8) return null;
             if (dragging.folder) return folderGap(y);
-            if (y < (scroll.tree || 0) || y >= (scroll.tree || 0) + 800 - rowHeight) return null;
+            if (y < (scroll.tree || 0) || y >= (scroll.tree || 0) + maxHeight - rowHeight) return null;
             const area = layout.find(a => y >= a.top && y < a.top + a.size + gap);
             if (!area) return null;
             const { group, top } = area;
             const id = group.project.id;
             const local = y - top;
-            if (local < rowHeight || !group.rows.length || group.closed) return { id, placement: 'inside' };
+            if (local < rowHeight || !group.rows.length || group.closed) {
+                if (group.mode === 'manual' && !group.closed && group.rows.length) {
+                    return { id, anchor: group.rows[0].key, placement: 'before' };
+                }
+                return { id, placement: 'inside' };
+            }
+            if (group.mode !== 'manual') return { id, placement: 'inside' };
             const pos = (local - rowHeight + offset(group)) / rowHeight;
             const index = Math.min(Math.floor(pos), group.rows.length - 1);
             const anchor = group.rows[index].key;
@@ -168,7 +301,8 @@ module.exports = desktop.defineWindow(ctx => {
             const folder = !entry;
             const source = folder ? 'folder:' + id : 'chat:' + entry.key;
             const key = JSON.stringify(source);
-            if (order[folder ? 'projects' : 'chats'] !== 'manual' || id === inbox && folder) {
+            const manual = folder ? order.projects === 'manual' && id !== inbox : modeFor(order, id) === 'manual';
+            if (!manual) {
                 return ui.frame({ w: 24, center: true }, folder ? [content] : []);
             }
             function move(event) {
@@ -220,7 +354,8 @@ module.exports = desktop.defineWindow(ctx => {
         }
         function destination(id, entry, children) {
             const key = entry ? 'row/' + JSON.stringify(entry.key) : 'header/' + id;
-            if (target && !target.folder && target.id === id && target.anchor === (entry ? entry.key : undefined)) {
+            if (target && !target.folder && target.placement !== 'inside' && target.anchor != null &&
+                target.id === id && target.anchor === (entry && entry.key)) {
                 marker(children);
             }
             return ui.frame({ key, w: 'full', h: rowHeight }, children);
@@ -257,7 +392,10 @@ module.exports = desktop.defineWindow(ctx => {
                 opacity: lifted === group ? 0.18 : 1,
             });
             if (lifted) delete props.hover;
-            if (id !== inbox) props.onContextMenu = bind(event => menu.projectMenu(event, project));
+            if (target && !target.folder && target.id === id && target.placement === 'inside') {
+                props.fill = 'surface-hover';
+            }
+            props.onContextMenu = bind(event => menu.projectMenu(event, group, groups));
             const toggle = ui.frame({ direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight, pr: 8,
                 role: 'button', label: project.name + ' · ' + text(closed ? 'expand' : 'collapse'),
                 onPress: bind(() => data.toggle(group)),
@@ -290,7 +428,7 @@ module.exports = desktop.defineWindow(ctx => {
             return ui.col({ key: 'group/' + id, w: 'full', offset: { x: 0, y: offsets[id] || 0 } }, contents);
         }
         const children = [heading,
-            ui.col({ key: 'tree', scrollY: true, gap, maxH: 800 - rowHeight, minH: 0, w: 'full',
+            ui.col({ key: 'tree', scrollY: true, gap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
                 onScroll: bind(event => { scroll.tree = event.y; }) }, groups.map(section)),
         ];
         // Keep the captured surface stationary. Only the floating heading follows the pointer.
@@ -303,7 +441,7 @@ module.exports = desktop.defineWindow(ctx => {
                 h: rowHeight, px: 8, gap: 8, cursor: 'grabbing',
             }, preview));
         }
-        return ui.col({ key: 'navigator', maxH: 800, mb: sectionSpacing, w: 'full' }, children);
+        return ui.col({ key: 'navigator', maxH: maxHeight, mb: sectionSpacing, w: 'full' }, children);
     }
 
     ctx.AddSlot({ id: 'navigator', at: 'sidebar.section', order: 20, render });

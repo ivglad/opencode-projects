@@ -24,12 +24,26 @@ module.exports = function actions(ctx, data, text) {
         if (name) return data.save(name, project && project.id);
     }
 
-    async function projectMenu(event, project) {
-        const result = await choose(event, project.name, [option('edit', text('rename')),
-            option('add', text('create')), divider, { id: 'remove', title: text('remove'), danger: true }]);
+    async function projectMenu(event, group, groups) {
+        const project = group.project;
+        const sortItems = ['manual', 'updated'].map(mode => ({
+            id: 'order/' + mode, title: text('sort.' + mode), checked: group.mode === mode,
+        }));
+        const items = [];
+        if (project.id !== inbox) items.push(option('edit', text('rename')), option('add', text('create')));
+        items.push({ id: 'sort', title: text('sortChats'), children: sortItems });
+        if (project.id !== inbox) items.push(divider, { id: 'remove', title: text('remove'), danger: true });
+        const result = await choose(event, project.name, items);
+        if (!result) return;
+        if (result.startsWith('order/')) {
+            data.sort('chats', result.slice(6), groups, project.id);
+            return;
+        }
         if (result === 'edit') await edit(project);
         if (result === 'add') await edit();
-        if (result === 'remove' && await confirm(project.name, text('keepChats'))) data.remove(project.id);
+        if (result === 'remove' && await confirm(project.name, text('keepChats'))) {
+            data.remove(project.id);
+        }
     }
 
     function visit(chat) {

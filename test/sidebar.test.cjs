@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { catalog, address, inbox } = require('../plugin/catalog');
+const { catalog, address, inbox, modeFor } = require('../plugin/catalog');
 const strings = require('../plugin/locales/en.json');
 
 test('English is primary and Russian covers the same keys', () => {
@@ -16,7 +16,7 @@ function signal() {
     let version = 0;
     const listeners = [];
     return { Connect: fn => listeners.push(fn), Version: () => version,
-        Fire: () => { version++; listeners.forEach(fn => fn()); } };
+        Fire: (...args) => { version++; listeners.forEach(fn => fn(...args)); } };
 }
 
 function memory(values) {
@@ -43,7 +43,7 @@ test('sidebar follows status changes, selected chat, collapsing and server-speci
         directory: '/test', serverId: 'wsl', updated: 100-i, status: 'idle' }));
     const values = { folders: [{id:'a', name:'Alpha'}], assignments: Object.fromEntries(chats.map(c=>[address(c),'a'])) };
     const requests = [];
-    let slot, choice, confirm = false;
+    let slot, choice, confirm = false, lastMenu;
     let now = 0, pending;
     function advance(ms) {
         now += ms;
@@ -55,7 +55,7 @@ test('sidebar follows status changes, selected chat, collapsing and server-speci
         System: { Now:()=>now }, App: { ReducedMotion:()=>false },
         Store: memory(values), I18n: { T: k => {assert.ok(strings[k], k); return strings[k];}, Changed: signal() },
         Sessions: { List:()=>chats, Routed:()=>chats[0], Changed:signal(), RoutedChanged:signal() },
-        Menu: { OpenAsync:async()=>choice }, Dialog: { ConfirmAsync:async()=>confirm },
+        Menu: { OpenAsync:async spec=>{ lastMenu = spec; return choice; } }, Dialog: { ConfirmAsync:async()=>confirm },
         Server: { EncodeUri:encodeURIComponent, RequestAsync:async(...args)=>{requests.push(args);return {ok:true};} },
         Toast: { Error: (_,e)=>assert.fail(e) },
     };
@@ -70,6 +70,8 @@ test('sidebar follows status changes, selected chat, collapsing and server-speci
     const list = ()=>group().nodes[1];
     const row = i=>list().renderRow(i).nodes[0];
     assert.equal(list().h,280);
+    assert.equal(render().maxH,600);
+    assert.equal(render().nodes[1].maxH,572);
     const sort = async id => { choice=id; await render().nodes[0].nodes[1].onPress(); };
     const canDrag = node => !!(node.kind==='dragItem' || node.cursor==='grab' || node.onDrag || node.onPointerDown || node.nodes?.some(canDrag));
     assert.equal(canDrag(row(0)),false,'updated chats must have no drag handle');
@@ -167,6 +169,19 @@ test('sidebar follows status changes, selected chat, collapsing and server-speci
     advance(200);
     assert.deepEqual(shifts(),[0,0,0,0]);
     values.collapsed = {};
+    // Folder context menu changes only its own chat sorting mode.
+    const cFolder = folders()[1];
+    assert.equal(cFolder.nodes[0].nodes[0].nodes[1].nodes[0].value, 'Gamma');
+    choice = 'order/updated';
+    await cFolder.nodes[0].nodes[0].onContextMenu({x:5,y:5});
+    const sortSubmenu = lastMenu.items.find(item => item.id === 'sort');
+    assert.equal(sortSubmenu.title, strings['nav.sortChats']);
+    assert.deepEqual(sortSubmenu.children.map(item => [item.title, item.checked]), [
+        [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
+    ]);
+    assert.equal(modeFor(values.ordering, 'c'), 'updated');
+    assert.equal(modeFor(values.ordering, 'a'), 'manual');
+    assert.equal(modeFor(values.ordering, 'b'), 'manual');
     choice='erase'; await row(1).onContextMenu({}); assert.equal(requests.length,0);
     choice='archive'; await row(1).onContextMenu({});
     assert.deepEqual(requests[0],['PATCH','/api/session/c1',{archived:true},{directory:'/test',server:'wsl'}]);
@@ -194,42 +209,191 @@ test('sidebar follows status changes, selected chat, collapsing and server-speci
     assert.equal(render().mb,10);
 });
 
-test('independent modes, dragging between folders and restoration after reload', () => {
+test('per-folder sorting, updated ordering, drag rules and persistence', () => {
     const values = {};
     let id = 0;
     const open = () => catalog(memory(values), () => String(++id));
     const db = open();
     const a = db.save('A'), b = db.save('B');
-    const chats = [1,2,3].map(n => ({id:String(n),updated:n}));
-    const [x,y,z] = chats.map(address);
-    db.place(x,a); db.place(y,a); db.place(z,b);
+    const chats = [{id:'x',updated:1},{id:'y',updated:2},{id:'z',updated:3},{id:'w',updated:4}];
+    const [x,y,z,w] = chats.map(address);
+    db.place(x,a); db.place(y,a); db.place(z,b); db.place(w,b);
     const groups = () => db.read(chats, null, 'Other');
     const ids = () => groups().map(g=>g.project.id);
     const rows = project => groups().find(g=>g.project.id===project).rows.map(r=>r.key);
+    assert.deepEqual(ids(),[a,b,inbox]);
+    assert.deepEqual(rows(a),[y,x]);
+    assert.deepEqual(rows(b),[w,z]);
     db.sort('projects','updated',groups());
     assert.deepEqual(ids(),[b,a,inbox]);
     db.drop(groups(),'folder:'+b,a,null,'after');
     assert.deepEqual(ids(),[b,a,inbox]);
     db.sort('projects','manual',groups());
+    assert.deepEqual(ids(),[a,b,inbox]);
     db.drop(groups(),'folder:'+a,b,null,'after');
     assert.deepEqual(ids(),[b,a,inbox]);
     db.drop(groups(),'folder:'+b,a,null,'after');
     assert.deepEqual(ids(),[a,b,inbox]);
-    assert.equal(db.settings().chats,'updated');
-    db.drop(groups(),'chat:'+z,a,y,'after');
-    assert.deepEqual(rows(b),[z]);
-    db.sort('chats','manual',groups());
-    db.drop(groups(),'chat:'+z,a,y,'after');
-    assert.deepEqual(rows(a),[y,z,x]);
-    assert.deepEqual(rows(b),[]);
-    chats[0].updated=5;
-    assert.deepEqual(rows(a),[y,z,x]);
-    db.sort('chats','updated',groups());
-    assert.deepEqual(rows(a),[x,z,y]);
-    db.sort('chats','manual',groups());
-    assert.deepEqual(open().read(chats,null,'Other')[0].rows.map(r=>r.key),[y,z,x]);
-    db.drop(groups(),'chat:'+z,b,null,'inside');
-    assert.deepEqual(rows(b),[z]);
-    db.drop(groups(),'chat:'+x,inbox,null,'inside');
-    assert.deepEqual(rows(inbox),[x]);
+    assert.equal(modeFor(db.settings(), a), 'updated');
+    assert.equal(modeFor(db.settings(), b), 'updated');
+    // Only A becomes manual; B keeps sorting by update time.
+    db.sort('chats','manual',groups(),a);
+    assert.equal(modeFor(db.settings(), a), 'manual');
+    assert.equal(modeFor(db.settings(), b), 'updated');
+    assert.deepEqual(rows(a),[y,x]);
+    chats.find(c=>c.id==='x').updated = 5;
+    assert.deepEqual(rows(a),[y,x]);
+    chats.find(c=>c.id==='w').updated = 0;
+    assert.deepEqual(rows(b),[z,w]);
+    db.drop(groups(),'chat:'+x,a,y,'before');
+    assert.deepEqual(rows(a),[x,y]);
+    // A drag may move a chat into an automatically sorted folder.
+    db.drop(groups(),'chat:'+y,b,null,'after');
+    assert.deepEqual(rows(a),[x]);
+    assert.deepEqual(rows(b),[z,y,w]);
+    db.sort('chats','manual',groups(),b);
+    db.drop(groups(),'chat:'+w,b,z,'before');
+    assert.deepEqual(rows(b),[w,z,y]);
+    const again = open();
+    const reloaded = again.read(chats, null, 'Other');
+    const reloadedRows = project => reloaded.find(g=>g.project.id===project).rows.map(r=>r.key);
+    assert.equal(modeFor(again.settings(), a), 'manual');
+    assert.equal(modeFor(again.settings(), b), 'manual');
+    assert.deepEqual(reloadedRows(a),[x]);
+    assert.deepEqual(reloadedRows(b),[w,z,y]);
+    again.sort('chats','updated',groups());
+    assert.equal(modeFor(again.settings(), a), 'updated');
+    assert.equal(modeFor(again.settings(), b), 'updated');
+    assert.deepEqual(rows(a),[x]);
+    assert.deepEqual(rows(b),[z,y,w]);
+    again.sort('chats','manual',groups());
+    assert.equal(modeFor(again.settings(), a), 'manual');
+    assert.equal(modeFor(again.settings(), b), 'manual');
+    assert.deepEqual(rows(a),[x]);
+    assert.deepEqual(rows(b),[z,y,w]);
+    again.sort('chats','manual',groups(),inbox);
+    assert.equal(modeFor(again.settings(), inbox), 'manual');
+    again.sort('chats','updated',groups());
+    assert.equal(modeFor(again.settings(), inbox), 'updated');
+});
+
+test('unread chats use accent status except routed and higher-priority states', () => {
+    const values = { folders: [{id:'a',name:'A'}], assignments: {} };
+    const db = catalog(memory(values), () => 'new');
+    const chats = [
+        {id:'unread', title:'First commit', serverId:'wsl', updated:2, status:'idle'},
+        {id:'active', title:'Active', serverId:'wsl', updated:1, status:'idle'},
+        {id:'busy', title:'Busy', serverId:'wsl', updated:3, status:'busy', busy:true},
+        {id:'failed', title:'Failed', serverId:'wsl', updated:4, status:'error'},
+    ];
+    const map = Object.fromEntries(chats.map(c => [address(c), 'a']));
+    values.assignments = map;
+    const marks = {
+        [address(chats[0])]: 'unread',
+        [address(chats[1])]: 'unread',
+        [address(chats[2])]: 'unread',
+        [address(chats[3])]: 'read',
+    };
+    const group = db.read(chats, chats[1], 'Other', marks)[0];
+    const byId = Object.fromEntries(group.rows.map(row => [row.chat.id, row]));
+    assert.equal(byId.unread.signal, 'unread');
+    assert.equal(byId.unread.unread, true);
+    assert.equal(byId.active.signal, 'idle');
+    assert.equal(byId.active.unread, false);
+    assert.equal(byId.active.active, true);
+    assert.equal(byId.busy.signal, 'busy');
+    assert.equal(byId.failed.signal, 'idle', 'viewed failure must clear');
+    assert.equal(group.signal, 'unread');
+    marks[address(chats[3])] = 'error';
+    const failedUnread = db.read(chats, chats[1], 'Other', marks)[0];
+    assert.equal(failedUnread.rows.find(row => row.chat.id === 'failed').signal, 'error');
+    assert.equal(failedUnread.signal, 'error');
+});
+
+test('marks refresh paints unread and clears viewed errors and routed chat', async () => {
+    const values = { folders: [{id:'a',name:'Alpha'}], assignments: {} };
+    const chats = [
+        {id:'u', title:'Completed', serverId:'wsl', directory:'/test', updated:4, status:'idle'},
+        {id:'v', title:'Viewed', serverId:'wsl', directory:'/test', updated:3, status:'idle'},
+        {id:'e', title:'Viewed failure', serverId:'wsl', directory:'/test', updated:2, status:'error'},
+        {id:'f', title:'Unread failure', serverId:'wsl', directory:'/test', updated:1, status:'error'},
+    ];
+    values.assignments = Object.fromEntries(chats.map(c => [address(c), 'a']));
+    let slot, routed = chats[1];
+    const changed = signal(), routedChanged = signal();
+    const requests = [];
+    let nextTimer = 1;
+    const timers = new Map();
+    const api = {
+        Store: memory(values), I18n: { T: k => { assert.ok(strings[k], k); return strings[k]; }, Changed: signal() },
+        System: { Now: () => 0 }, App: { ReducedMotion: () => false },
+        Sessions: { List: () => chats, Routed: () => routed, Changed: changed, RoutedChanged: routedChanged },
+        Servers: { List: () => [{ key: 'wsl' }], Changed: signal() },
+        Menu: { OpenAsync: async () => null }, Dialog: {}, Toast: { Error: () => {} },
+        Server: {
+            EncodeUri: encodeURIComponent,
+            RequestAsync: async (...args) => {
+                requests.push(args);
+                return { ok: true, json: { data: [
+                    { id: 'u', outcome: 'succeeded', time: { idle: 100, viewed: 50 } },
+                    { id: 'v', outcome: 'succeeded', time: { idle: 50, viewed: 50 } },
+                    { id: 'e', outcome: 'failed', time: { idle: 100, viewed: 100 } },
+                    { id: 'f', outcome: 'failed', time: { idle: 200, viewed: 100 } },
+                ] } };
+            },
+        },
+    };
+    const ctx = { GetService: n => api[n], CreateSignal: signal, AddSlot: s => { slot = s; }, AddCommand() {} };
+    const ui = new Proxy({}, { get: (_, kind) => (a, b) => ['text','icon'].includes(kind)
+        ? { kind, value: a, ...b } : { kind, ...a, nodes: b || [] } });
+    const load = new Function('module','require','setTimeout','clearTimeout',fs.readFileSync(__dirname + '/../plugin/main.js','utf8'));
+    load({}, k => k === '@opencode/plugin' ? { defineWindow: fn => fn(ctx) } : k === '@opencode/ui' ? ui :
+        k === './local' ? null : require('../plugin/' + k),
+        (fn, ms) => { const id = nextTimer++; timers.set(id, fn); return id; },
+        id => timers.delete(id));
+    async function flushTimers() {
+        const list = [...timers.values()];
+        timers.clear();
+        for (const fn of list) fn();
+        await new Promise(resolve => setImmediate(resolve));
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    const markers = fill => {
+        const found = [];
+        (function walk(node) {
+            if (!node) return;
+            if (node.kind === 'box' && node.fill === fill) found.push(node);
+            for (const child of node.nodes || []) walk(child);
+        })(slot.render({ Handler: fn => fn }));
+        return found;
+    };
+    await flushTimers();
+    assert.ok(requests.length >= 1);
+    assert.equal(requests[0][0], 'GET');
+    assert.match(requests[0][1], /\/api\/session\?archived=false&limit=1000$/);
+    assert.equal(requests[0][3].server, 'wsl');
+    const dots = markers('accent');
+    assert.equal(dots.length, 1);
+    assert.equal(dots[0].help, strings['nav.unread']);
+    assert.equal(markers('status-danger').length, 1, 'only the unseen failure stays red');
+    // The currently routed chat must stay clear even while server data is stale.
+    routed = chats[0];
+    routedChanged.Fire(chats[0]);
+    await flushTimers();
+    assert.equal(markers('accent').length, 0);
+    assert.equal(markers('status-danger').length, 1);
+    // Reading an unseen failure clears its red dot; the other unread reply returns.
+    routed = chats[3];
+    routedChanged.Fire(chats[3]);
+    await flushTimers();
+    assert.equal(markers('status-danger').length, 0);
+    assert.equal(markers('accent').length, 1);
+    // Finishing a previously busy chat refreshes the unread timestamps too.
+    const before = requests.length;
+    chats[1].busy = true;
+    changed.Fire(chats[1]);
+    chats[1].busy = false;
+    changed.Fire(chats[1]);
+    await flushTimers();
+    assert.ok(requests.length > before);
 });

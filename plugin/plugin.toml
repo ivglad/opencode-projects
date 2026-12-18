@@ -1,6 +1,6 @@
 id = "opencode-projects"
 name = "OpenCode Projects"
-version = "1.3.0"
+version = "1.4.2"
 description = "A project navigator for OpenCode Desktop"
 contract = "1.21"
 entry = "main.js"

@@ -8,21 +8,28 @@ function address(chat) {
 }
 
 const inbox = '__unassigned';
-const priority = { idle: 0, busy: 1, error: 2, 'waiting-question': 3, 'waiting-permission': 4 };
+const priority = { idle: 0, busy: 1, unread: 2, error: 3, 'waiting-question': 4, 'waiting-permission': 5 };
 
-function activity(chat) {
-    // Busy can remain true while the agent is waiting on the user.
-    if (priority[chat.status]) return chat.status;
-    return chat.busy ? 'busy' : 'idle';
+function activity(chat, mark) {
+    // A viewed failure returns to idle; API 1.21 keeps terminal error status.
+    if (!(chat.status === 'error' && mark === 'read') && priority[chat.status]) return chat.status;
+    if (mark === 'error') return 'error';
+    if (chat.busy) return 'busy';
+    return mark === 'unread' ? 'unread' : 'idle';
 }
 
 function timestamp(row) {
     return row.chat.updated || row.chat.created || 0;
 }
 
-function sections(projects, links, collapsed, chats, current, inboxTitle, order) {
+function modeFor(order, id) {
+    return order.modes && order.modes[id] || order.chats || 'updated';
+}
+
+function sections(projects, links, collapsed, chats, current, inboxTitle, order, marks) {
     const groups = projects.concat([{ id: inbox, name: inboxTitle }]).map(project => ({
         project, rows: [], signal: 'idle', updated: 0,
+        mode: modeFor(order, project.id),
         closed: project.id === inbox ? collapsed[inbox] !== false : !!collapsed[project.id],
     }));
     const index = Object.create(null);
@@ -35,16 +42,18 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order)
         if (seen[key]) continue;
         seen[key] = true;
         const group = index[links[key]] || index[inbox];
-        const signal = activity(chat);
+        const isUnread = !(selected === key) && !!(marks && marks[key] === 'unread');
+        const mark = selected === key ? 'read' : marks && marks[key];
+        const signal = activity(chat, mark);
         if (priority[signal] > priority[group.signal]) group.signal = signal;
-        const row = { chat, key, signal, active: selected === key };
+        const row = { chat, key, signal, unread: isUnread, active: selected === key };
         group.updated = Math.max(group.updated, timestamp(row));
         group.rows.push(row);
     }
     for (const group of groups) {
         const positions = Object.create(null);
         const saved = order.lists[group.project.id] || [];
-        if (order.chats === 'manual') saved.forEach((key, i) => { positions[key] = i; });
+        if (group.mode === 'manual') saved.forEach((key, i) => { positions[key] = i; });
         const rank = item => positions[item.key] == null ? saved.length : positions[item.key];
         group.rows.sort((a, b) => rank(a) - rank(b) || timestamp(b) - timestamp(a));
     }
@@ -65,7 +74,7 @@ function catalog(store, uuid) {
     function settings() {
         const value = ordering.Get() || {};
         return { projects: value.projects || 'manual', chats: value.chats || 'updated',
-            lists: Object.assign({}, value.lists) };
+            modes: Object.assign({}, value.modes), lists: Object.assign({}, value.lists) };
     }
     const all = () => projects.Get() || [];
     const links = () => membership.Get() || {};
@@ -84,7 +93,7 @@ function catalog(store, uuid) {
         if (previous !== id) {
             const order = settings();
             if (order.lists[previous]) order.lists[previous] = order.lists[previous].filter(item => item !== key);
-            if (order.chats === 'manual') {
+            if (modeFor(order, id) === 'manual') {
                 const list = (order.lists[id] || []).filter(item => item !== key);
                 order.lists[id] = first ? [key].concat(list) : list.concat(key);
             }
@@ -135,11 +144,26 @@ function catalog(store, uuid) {
         }
     }
 
-    function sort(kind, mode, groups) {
+    function sort(kind, mode, groups, projectId) {
         const order = settings();
-        if (order[kind] === mode) return;
-        if (kind === 'chats' && mode === 'manual' && !Object.keys(order.lists).length) remember(order, groups);
-        order[kind] = mode;
+        if (kind === 'projects') {
+            if (order.projects === mode) return;
+            order.projects = mode;
+            ordering.Set(order);
+            return;
+        }
+        if (kind !== 'chats') return;
+        if (projectId != null) {
+            const group = groups.find(g => g.project.id === projectId);
+            if (!group) return;
+            if (mode === 'manual') remember(order, [group]);
+            order.modes[projectId] = mode;
+            ordering.Set(order);
+            return;
+        }
+        order.chats = mode;
+        order.modes = {};
+        if (mode === 'manual') remember(order, groups);
         ordering.Set(order);
     }
 
@@ -160,9 +184,13 @@ function catalog(store, uuid) {
             projects.Set(rest);
             return;
         }
-        if (order.chats !== 'manual' || !payload.startsWith('chat:')) return;
+        if (!payload.startsWith('chat:')) return;
         const key = payload.slice(5);
         if (key === anchor || !groups.some(g => g.rows.some(item => item.key === key))) return;
+        if (modeFor(order, projectId) !== 'manual') {
+            if ((links()[key] || inbox) !== projectId) place(key, projectId);
+            return;
+        }
         remember(order, [target]);
         const list = order.lists[projectId].filter(item => item !== key);
         if (anchor && !list.includes(anchor)) return;
@@ -177,11 +205,11 @@ function catalog(store, uuid) {
     }
 
     return { all, save, place, remove, toggle, initialize, sort, settings, drop,
-        read: (chats, current, title) => sections(all(), links(), closed.Get() || {}, chats, current, title, settings()),
+        read: (chats, current, title, marks) => sections(all(), links(), closed.Get() || {}, chats, current, title, settings(), marks),
         watch: callback => {
             for (const value of [projects, membership, closed, ordering]) value.Changed.Connect(callback);
         },
     };
 }
 
-module.exports = { catalog, host, address, inbox };
+module.exports = { catalog, host, address, inbox, modeFor };
