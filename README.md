@@ -2,6 +2,8 @@
 
 **English** | [Русский](#русский)
 
+![OpenCode Projects preview](assets/preview.png)
+
 Sidebar plugin for OpenCode Desktop. Chats are grouped into projects inside each server, giving a clear server → project → chat path. Moving a chat between projects leaves files on disk unchanged.
 
 ## Benefits

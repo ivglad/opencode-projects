@@ -9,6 +9,7 @@ OpenCode Desktop sidebar plugin (contract 1.21) in plain CommonJS. There are no 
 - `plugin/actions.js`: menus, dialogs, server requests, export.
 - `plugin/locales/en.json`, `plugin/locales/ru.json`: UI strings.
 - `test/sidebar.test.cjs`: `node:test` coverage.
+- `assets/preview.png`: README preview collage.
 - `plugin/local.js`: ignored machine-local binding. Keep it untracked.
 
 ## Language
