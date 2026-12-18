@@ -680,6 +680,48 @@ test('rows show servers at the top, age on idle chats, and hide time during stat
     assert.equal(ui.render().nodes[1].nodes.every(node => node.offset.y === 0), true);
 });
 
+test('collapsed projects keep running chats visible and hide idle chats', () => {
+    const chats = [
+        { id: 'running', title: 'Running task', serverId: 'wsl', directory: '/test', updated: 3, status: 'busy', busy: true },
+        { id: 'idle', title: 'Idle task', serverId: 'wsl', directory: '/test', updated: 2, status: 'idle' },
+        { id: 'running2', title: 'Second running task', serverId: 'wsl', directory: '/test', updated: 1, status: 'busy', busy: true },
+    ];
+    const values = {
+        folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
+        assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
+        collapsed: {},
+    };
+    const ui = createUi({ values, chats });
+    const group = () => ui.render().nodes[1].nodes[0].nodes[1].nodes[0];
+    const header = () => group().nodes[0].nodes[0].nodes[1];
+    const rows = () => group().nodes.filter(node => node.key && node.key.startsWith('row/'));
+    const rowTitle = wrapper => wrapper.nodes[0].nodes[1].nodes[0].value;
+    const rowTail = wrapper => wrapper.nodes[0].nodes[1].nodes[1];
+
+    assert.equal(rows().length, 3);
+    header().onPress(); // collapse the project
+    assert.equal(group().nodes[0].key, 'header/a');
+    assert.equal(group().nodes.length, 3, 'header plus two running chats');
+    assert.deepEqual(rows().map(rowTitle).sort(), ['Running task', 'Second running task']);
+    assert.ok(rows().every(wrapper => rowTail(wrapper).nodes[0].key.startsWith('radar/chat/')));
+    assert.equal(header().nodes.length, 1, 'busy row carries the loader instead of a duplicate header mark');
+
+    chats[0].busy = false;
+    chats[0].status = 'idle';
+    chats[2].busy = false;
+    chats[2].status = 'idle';
+    ui.fireSessions();
+    assert.equal(group().nodes.length, 1, 'idle chats stay hidden while the project is collapsed');
+    assert.equal(header().nodes.length, 1);
+
+    chats[0].busy = true;
+    chats[0].status = 'busy';
+    ui.fireSessions();
+    assert.equal(group().nodes.length, 2);
+    assert.equal(rowTitle(rows()[0]), 'Running task');
+    assert.ok(rowTail(rows()[0]).nodes[0].key.startsWith('radar/chat/'));
+});
+
 test('marks refresh paints unread, clears viewed errors, and clears routed chats', async () => {
     const values = {
         folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],

@@ -344,11 +344,7 @@ module.exports = desktop.defineWindow(ctx => {
                 continue;
             }
             for (const group of node.projects) {
-                if (group.closed) {
-                    if (group.signal === 'busy') busyVisible = true;
-                } else if (group.rows.some(row => row.signal === 'busy')) {
-                    busyVisible = true;
-                }
+                if (group.rows.some(row => row.signal === 'busy')) busyVisible = true;
             }
         }
         ensureSpinner(busyVisible && !minimized);
@@ -405,8 +401,12 @@ module.exports = desktop.defineWindow(ctx => {
             return Math.min(group.rows.length, loaded[group.scope] || pageSize);
         }
 
+        function runningRows(group) {
+            return group.rows.filter(row => row.signal === 'busy');
+        }
+
         function groupBodyHeight(group) {
-            if (group.closed) return 0;
+            if (group.closed) return runningRows(group).length * rowHeight;
             if (!group.rows.length) return rowHeight;
             const shown = shownCount(group);
             return (shown + (shown < group.rows.length ? 1 : 0)) * rowHeight;
@@ -566,7 +566,7 @@ module.exports = desktop.defineWindow(ctx => {
             const key = JSON.stringify(source);
             const manual = folder
                 ? order.projects === 'manual' && group.project.id !== inbox
-                : modeFor(order, group.scope) === 'manual';
+                : modeFor(order, group.scope) === 'manual' && !group.closed;
             if (!manual) {
                 return ui.frame({ w: 24, h: rowHeight, center: true }, folder ? [content] : []);
             }
@@ -714,10 +714,12 @@ module.exports = desktop.defineWindow(ctx => {
         function section(group) {
             const { project, rows, closed } = group;
             const id = project.id;
+            const running = closed ? runningRows(group) : null;
             const folder = ui.icon('folder', { size: 16, color: 'icon-weak' });
             const header = [ui.text(project.name, Object.assign({}, type, { color: 'text-muted', help: project.name }))];
-            if (closed && group.signal !== 'idle') {
-                header.push(indicator(group.signal, text(group.signal), 'group/' + groupKey(group)));
+            const headerSignal = closed && group.signal === 'busy' && running.length ? 'idle' : group.signal;
+            if (closed && headerSignal !== 'idle') {
+                header.push(indicator(headerSignal, text(headerSignal), 'group/' + groupKey(group)));
             }
             const source = dragging && dragging.folder && dragging.id === id;
             const props = Object.assign({}, button, {
@@ -744,7 +746,9 @@ module.exports = desktop.defineWindow(ctx => {
                 ]));
             }
             const contents = [destination(id, null, [ui.frame(props, controls)])];
-            if (!closed) {
+            if (closed) {
+                for (const item of running) contents.push(chatLine(item, group));
+            } else {
                 if (!rows.length) {
                     contents.push(ui.text(text('empty'), { key: 'empty/' + groupKey(group), pl: 32, size: 12,
                         color: 'text-muted', h: rowHeight, py: 4 }));

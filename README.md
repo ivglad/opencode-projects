@@ -24,6 +24,8 @@ Copy `plugin/` into `plugins/opencode-projects/` in the Desktop profile director
 
 Click a server or project name to collapse or expand it; click "Projects" to collapse the panel. The plus button in a server header creates a project in that server, and the plus in the Projects header uses the active server.
 
+Collapsing a project hides idle chats, but any chat still working stays visible with its loader. Reopening the project resets its chat page to six.
+
 Drag a server icon, folder icon, or chat handle to reorder items in Manual mode. Drop a chat on a project header to make it first. Cross-server moves are blocked; the chat context menu lists projects from the same server.
 
 The sliders button or right-click on the Projects heading opens Server, Project, and Chat sorting. A project's context menu sets Chat sorting for that project. Recent mode hides drag handles and sorts by activity; Manual mode keeps the chosen order.
@@ -63,6 +65,8 @@ node --test test/sidebar.test.cjs
 ### Использование
 
 Клик по названию сервера или проекта сворачивает и раскрывает его; клик по «Проекты» сворачивает панель. Кнопка «плюс» в заголовке сервера создаёт проект в этом сервере, а «плюс» в общем заголовке использует активный сервер.
+
+При сворачивании проекта бездействующие чаты скрываются, но работающие чаты остаются на виду вместе с лоадером. Повторное раскрытие снова показывает первые шесть чатов.
 
 В ручном режиме тяните иконку сервера, иконку папки или ручку чата, чтобы изменить порядок. Бросьте чат на заголовок проекта, чтобы поставить его первым. Перенос между серверами запрещён; контекстное меню чата показывает проекты его сервера.
 
