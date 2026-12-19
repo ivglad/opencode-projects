@@ -9,8 +9,8 @@ module.exports = function actions(ctx, data, text) {
     const divider = { kind: 'separator' };
     const choose = (event, label, items) => menus.OpenAsync({ label, x: event.x, y: event.y, items });
 
-    async function prompt(title, initial) {
-        const answer = await dialogs.PromptAsync({ title, initial, confirmLabel: text('save'), cancelLabel: text('cancel') });
+    async function prompt(title, initial, body) {
+        const answer = await dialogs.PromptAsync({ title, initial, body, confirmLabel: text('save'), cancelLabel: text('cancel') });
         return answer && answer.trim();
     }
 
@@ -55,19 +55,12 @@ module.exports = function actions(ctx, data, text) {
         if (!project) return null;
         try {
             const sessions = ctx.GetService('Sessions');
-            const directories = new Set();
-            const owner = normalize(project.serverId || defaultServer());
-            for (const chat of sessions.List({ server: owner }) || []) {
-                if (!chat || chat.parentId || !chat.directory) continue;
-                if (data.assigned(address(chat)) === project.id) directories.add(chat.directory);
-            }
-            if (directories.size === 1) {
-                const directory = directories.values().next().value;
-                data.setDirectory(project.id, directory);
-                return directory;
-            }
+            const chats = sessions.List({ server: normalize(project.serverId || defaultServer()) }) || [];
+            if (chats.length) data.learnDirectories(chats);
+            const updated = data.all().find(item => item.id === project.id);
+            if (updated && updated.directory) return updated.directory;
         } catch (_) { /* Fall back to asking for the directory. */ }
-        const directory = await prompt(text('directory') + ' · ' + project.name, '');
+        const directory = await prompt(text('directory') + ' · ' + project.name, '', text('directoryNeeded'));
         if (!directory) return null;
         data.setDirectory(project.id, directory);
         return directory;

@@ -241,16 +241,25 @@ test('folders bind to real directories when chats agree or via explicit setting'
         { id: '2', serverId: 'wsl', directory: '/work/a' },
         { id: '3', serverId: 'wsl', directory: '/work/b1' },
         { id: '4', serverId: 'wsl', directory: '/work/b2' },
+        { id: '5', serverId: 'wsl', directory: '/work/project-v' },
+        { id: '6', serverId: 'wsl', directory: '/work/project-v' },
+        { id: '7', serverId: 'wsl', directory: '/work/project-v-route-main' },
+        { id: '8', serverId: 'wsl', directory: '/work/vibe' },
+        { id: '9', serverId: 'wsl', directory: '/work/legacy' },
     ];
     const values = {
         folders: [
             { id: 'a', name: 'A', serverId: 'wsl' },
             { id: 'b', name: 'B', serverId: 'wsl' },
             { id: 'c', name: 'C', serverId: 'local' },
+            { id: 'd', name: 'project-v', serverId: 'wsl' },
+            { id: 'e', name: 'vibe', serverId: 'wsl' },
         ],
         assignments: {
             [address(chats[0])]: 'a', [address(chats[1])]: 'a',
             [address(chats[2])]: 'b', [address(chats[3])]: 'b',
+            [address(chats[4])]: 'd', [address(chats[5])]: 'd', [address(chats[6])]: 'd',
+            [address(chats[7])]: 'e', [address(chats[8])]: 'e',
         },
     };
     const db = catalog(memory(values), () => 'new');
@@ -259,6 +268,10 @@ test('folders bind to real directories when chats agree or via explicit setting'
     assert.equal(values.folders.find(folder => folder.id === 'b').directory, undefined,
         'mixed directories need an explicit choice');
     assert.equal(values.folders.find(folder => folder.id === 'c').directory, undefined);
+    assert.equal(values.folders.find(folder => folder.id === 'd').directory, '/work/project-v',
+        'a clear majority binds the folder despite an outlier chat');
+    assert.equal(values.folders.find(folder => folder.id === 'e').directory, '/work/vibe',
+        'a tied folder picks its unique directory matching the project name');
     db.setDirectory('b', '/work/b');
     assert.equal(values.folders.find(folder => folder.id === 'b').directory, '/work/b');
     db.learnDirectories(chats);

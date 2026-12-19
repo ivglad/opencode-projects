@@ -336,8 +336,8 @@ function catalog(store, uuid) {
         }));
     }
 
-    // Bind legacy folders to a real project directory when all their chats
-    // already share one. Mixed-directory folders stay explicit-choice only.
+    // Bind legacy folders to a real project directory: use the clear majority
+    // of assigned chat directories, or a unique directory matching the name.
     function learnDirectories(chats) {
         const current = all();
         if (!current.some(project => !project.directory)) return;
@@ -349,16 +349,28 @@ function catalog(store, uuid) {
             if (!projectId || projectId === inbox) continue;
             const project = current.find(item => item.id === projectId);
             if (!project || project.directory || ownerOf(project, currentLinks) !== host(chat)) continue;
-            if (!byProject[projectId]) byProject[projectId] = new Set();
-            byProject[projectId].add(chat.directory);
+            if (!byProject[projectId]) byProject[projectId] = new Map();
+            const counts = byProject[projectId];
+            counts.set(chat.directory, (counts.get(chat.directory) || 0) + 1);
+        }
+        const tail = value => String(value || '').trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop().toLowerCase();
+        function choose(project, counts) {
+            if (!counts || !counts.size) return null;
+            const entries = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+            if (entries.length === 1) return entries[0][0];
+            const total = entries.reduce((sum, entry) => sum + entry[1], 0);
+            if (entries[0][1] > total / 2) return entries[0][0];
+            const name = tail(project.name);
+            const matching = entries.filter(entry => tail(entry[0]) === name);
+            return matching.length === 1 ? matching[0][0] : null;
         }
         let changed = false;
         const next = current.map(project => {
             if (project.directory) return project;
-            const directories = byProject[project.id];
-            if (!directories || directories.size !== 1) return project;
+            const directory = choose(project, byProject[project.id]);
+            if (!directory) return project;
             changed = true;
-            return Object.assign({}, project, { directory: directories.values().next().value });
+            return Object.assign({}, project, { directory });
         });
         if (changed) projects.Set(next);
     }

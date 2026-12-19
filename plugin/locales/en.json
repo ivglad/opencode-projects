@@ -2,6 +2,7 @@
   "nav.projects": "Projects",
   "nav.newChat": "New chat",
   "nav.directory": "Working directory",
+  "nav.directoryNeeded": "This project has no single working directory yet. Enter its path on this server; it will be saved for future moves and new chats.",
   "nav.noServer": "No active server",
   "nav.createFailed": "The server did not return a new chat ID",
   "nav.sort": "Sort",

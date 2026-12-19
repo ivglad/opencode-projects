@@ -31,7 +31,7 @@ Drag a server icon, folder icon, or chat handle to reorder items in Manual mode.
 
 Moving a chat to another project by drag-and-drop, the chat menu, or the native session menu really moves it: the plugin calls the server's session move endpoint with the target project's working directory, so later turns run in that project. Busy chats use queue delivery and move after the current turn finishes. If the server rejects the move, the chat stays in its source project. Moving to Unassigned only detaches the chat from the plugin project.
 
-A project's Working directory can be changed from its context menu; legacy projects whose chats already share one directory get it automatically, and other projects ask for it on the first move or new chat. New chats in a project use that directory.
+A project's Working directory can be changed from its context menu. For existing projects the plugin picks the chats' shared directory, a clear majority directory, or a directory matching the project name; only truly ambiguous projects ask for it on the first move or new chat. New chats in a project use that directory.
 
 The sliders button or right-click on the Projects heading opens **Settings**. Its **Sorting** submenu contains Servers, Projects, and Chats, each with Manual and Recent choices. A project's context menu sets Chat sorting for that project. Recent mode hides drag handles and sorts by activity, treating chats that are still working as the freshest even before their saved timestamp advances; Manual mode keeps the chosen order.
 
@@ -78,7 +78,7 @@ node --test test/sidebar.test.cjs
 
 Перенос чата в другой проект перетаскиванием, через меню чата или нативное меню сессии действительно перемещает его: плагин вызывает endpoint переноса сессии с рабочим каталогом целевого проекта, поэтому следующие ходы выполняются уже в нём. Работающие чаты переносятся с доставкой `queue`, после завершения текущего хода. Если сервер отклонил перенос, чат остаётся в исходном проекте. Перенос в «Без проекта» только открепляет чат от проекта плагина.
 
-Рабочий каталог проекта можно изменить в контекстном меню проекта; у старых проектов, где все чаты уже лежат в одном каталоге, он определяется автоматически, а у остальных запрашивается при первом переносе или новом чате. Новые чаты в проекте используют этот каталог.
+Рабочий каталог проекта можно изменить в контекстном меню проекта. Для существующих проектов плагин выбирает общий каталог чатов, явный каталог большинства или каталог, совпадающий с названием проекта; запрос появляется только у действительно неоднозначных проектов при первом переносе или новом чате. Новые чаты в проекте используют этот каталог.
 
 Кнопка с ползунками или правый клик по заголовку «Проекты» открывает **Настройки**. В подменю **Сортировка** находятся «Серверы», «Проекты» и «Чаты», у каждого есть режимы «Вручную» и «Недавние». Контекстное меню проекта задаёт сортировку его чатов. В режиме «Недавние» ручки скрыты, порядок идёт по активности: работающие чаты считаются самыми свежими, даже пока их сохранённая отметка времени не обновилась. В ручном режиме сохраняется выбранный порядок.
 
