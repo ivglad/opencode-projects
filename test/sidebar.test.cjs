@@ -235,6 +235,39 @@ test('legacy mixed folders migrate into per-server projects without losing chats
     assert.equal(values.assignments['wsl\0w'], 'copy');
 });
 
+test('folders bind to real directories when chats agree or via explicit setting', () => {
+    const chats = [
+        { id: '1', serverId: 'wsl', directory: '/work/a' },
+        { id: '2', serverId: 'wsl', directory: '/work/a' },
+        { id: '3', serverId: 'wsl', directory: '/work/b1' },
+        { id: '4', serverId: 'wsl', directory: '/work/b2' },
+    ];
+    const values = {
+        folders: [
+            { id: 'a', name: 'A', serverId: 'wsl' },
+            { id: 'b', name: 'B', serverId: 'wsl' },
+            { id: 'c', name: 'C', serverId: 'local' },
+        ],
+        assignments: {
+            [address(chats[0])]: 'a', [address(chats[1])]: 'a',
+            [address(chats[2])]: 'b', [address(chats[3])]: 'b',
+        },
+    };
+    const db = catalog(memory(values), () => 'new');
+    db.learnDirectories(chats);
+    assert.equal(values.folders.find(folder => folder.id === 'a').directory, '/work/a');
+    assert.equal(values.folders.find(folder => folder.id === 'b').directory, undefined,
+        'mixed directories need an explicit choice');
+    assert.equal(values.folders.find(folder => folder.id === 'c').directory, undefined);
+    db.setDirectory('b', '/work/b');
+    assert.equal(values.folders.find(folder => folder.id === 'b').directory, '/work/b');
+    db.learnDirectories(chats);
+    assert.equal(values.folders.find(folder => folder.id === 'b').directory, '/work/b',
+        'explicit directories are never overwritten');
+    db.setDirectory('b', '');
+    assert.equal(values.folders.find(folder => folder.id === 'b').directory, undefined);
+});
+
 test('per-folder sorting, project drag rules, server scoping and hidden empty inbox', () => {
     const values = {
         folders: [
@@ -983,12 +1016,143 @@ test('native session menu, header picker and project badges stay in sync', async
         strings['nav.inbox']);
 
     ui.setSelect('2');
-    ui.setPrompt('Beta');
+    ui.setPrompt(spec => spec.title === strings['nav.create'] ? 'Beta' : '/projects/beta');
     await ui.renderHeader({ sessionId: 'two' }).onPress();
     assert.equal(ui.selects.at(-1).title, strings['nav.move'] + ' · Two');
-    assert.deepEqual(values.folders.at(-1), { id: 'test-id', name: 'Beta', serverId: 'wsl' });
+    assert.deepEqual(values.folders.at(-1), {
+        id: 'test-id', name: 'Beta', serverId: 'wsl', directory: '/projects/beta',
+    });
     assert.equal(values.assignments[address(chats[1])], 'test-id');
     assert.deepEqual(ui.owners.at(-1), ['two', { badge: 'Beta' }]);
+    const moveCall = ui.requests.filter(request => request[1] === '/api/session/two/move').at(-1);
+    assert.deepEqual(moveCall, [
+        'POST', '/api/session/two/move', { directory: '/projects/beta', delivery: 'queue' },
+        { server: 'wsl', directory: '/test', timeout: 30 },
+    ]);
+});
+
+test('real moves call session.move with queue and keep assignments on failure', async () => {
+    const chats = [
+        { id: 'idle', title: 'Idle', serverId: 'wsl', directory: '/work/alpha', updated: 2, status: 'idle' },
+        { id: 'busy', title: 'Busy', serverId: 'wsl', directory: '/work/alpha', updated: 1, status: 'busy', busy: true },
+    ];
+    const values = {
+        folders: [
+            { id: 'a', name: 'Alpha', serverId: 'wsl', directory: '/work/alpha' },
+            { id: 'b', name: 'Beta', serverId: 'wsl', directory: '/work/beta' },
+            { id: 'c', name: 'Gamma', serverId: 'wsl' },
+        ],
+        assignments: { [address(chats[0])]: 'a', [address(chats[1])]: 'a' },
+        collapsed: {},
+        ordering: { smartCollapse: false },
+    };
+    let failing = true;
+    const ui = createUi({
+        values, chats,
+        servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }],
+        serverRequest: async (...args) => {
+            if (args[0] === 'POST' && args[1] === '/api/session') {
+                return { ok: true, json: { data: { id: 'fresh' } } };
+            }
+            if (args[0] === 'POST' && args[1].endsWith('/move')) {
+                if (failing) return { ok: false, status: 400, error: 'Destination not found' };
+                return { ok: true };
+            }
+            return { ok: true, json: { data: [] } };
+        },
+    });
+    const root = () => ui.render();
+    const groups = () => root().nodes[1].nodes[0].nodes[1].nodes;
+    const move = ui.menuItems.find(item => item.id === 'move-to-project');
+    const moves = () => ui.requests.filter(request => request[1].endsWith('/move'));
+
+    // A rejected server move must not change the virtual assignment.
+    ui.setSelect('1');
+    await move.run('idle');
+    assert.equal(values.assignments[address(chats[0])], 'a');
+    assert.equal(ui.errors.length, 1);
+    assert.equal(ui.errors[0][0], strings['nav.failure']);
+    assert.deepEqual(moves().at(-1), [
+        'POST', '/api/session/idle/move', { directory: '/work/beta', delivery: 'queue' },
+        { server: 'wsl', directory: '/work/alpha', timeout: 30 },
+    ]);
+
+    failing = false;
+    ui.setSelect('1');
+    await move.run('busy');
+    assert.equal(values.assignments[address(chats[1])], 'b');
+    assert.deepEqual(moves().at(-1), [
+        'POST', '/api/session/busy/move', { directory: '/work/beta', delivery: 'queue' },
+        { server: 'wsl', directory: '/work/alpha', timeout: 30 },
+    ]);
+
+    // A folder without a directory asks for one once and remembers it.
+    ui.setSelect('2');
+    ui.setPrompt('/work/gamma');
+    await move.run('idle');
+    assert.equal(values.folders.find(folder => folder.id === 'c').directory, '/work/gamma');
+    assert.equal(values.assignments[address(chats[0])], 'c');
+    assert.deepEqual(moves().at(-1)[2], { directory: '/work/gamma', delivery: 'queue' });
+
+    // The project menu edits the directory explicitly.
+    ui.setMenu('directory');
+    ui.setPrompt('/work/gamma2');
+    const groupC = groups().find(node => node.key === 'group/c');
+    await groupC.nodes[0].nodes[0].onContextMenu({ x: 5, y: 5 });
+    assert.equal(values.folders.find(folder => folder.id === 'c').directory, '/work/gamma2');
+
+    // New chats use the project's bound directory instead of another chat's directory.
+    const plus = groups().find(node => node.key === 'group/c').nodes[0].nodes[0].nodes[2].nodes[0];
+    await plus.onPress();
+    assert.deepEqual(ui.requests.find(request => request[0] === 'POST' && request[1] === '/api/session'), [
+        'POST', '/api/session', { location: { directory: '/work/gamma2' } },
+        { server: 'wsl', directory: '/work/gamma2' },
+    ]);
+    assert.equal(values.assignments['wsl\0fresh'], 'c');
+    assert.equal(ui.opened.at(-1).sessionId, 'fresh');
+});
+
+test('dragging a chat to another project performs a real move', async () => {
+    const chats = [
+        { id: 'mover', title: 'Mover', serverId: 'wsl', directory: '/work/alpha', updated: 2, status: 'idle' },
+        { id: 'target', title: 'Target', serverId: 'wsl', directory: '/work/beta', updated: 1, status: 'idle' },
+    ];
+    const values = {
+        folders: [
+            { id: 'a', name: 'Alpha', serverId: 'wsl', directory: '/work/alpha' },
+            { id: 'b', name: 'Beta', serverId: 'wsl', directory: '/work/beta' },
+        ],
+        assignments: { [address(chats[0])]: 'a', [address(chats[1])]: 'b' },
+        collapsed: {},
+        ordering: { smartCollapse: false, chats: 'manual' },
+    };
+    const ui = createUi({
+        values, chats,
+        servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }],
+        serverRequest: async (...args) => {
+            if (args[0] === 'POST' && args[1].endsWith('/move')) return { ok: true };
+            return { ok: true, json: { data: [] } };
+        },
+    });
+    const root = () => ui.render();
+    const group = id => root().nodes[1].nodes[0].nodes[1].nodes.find(node => node.key === 'group/' + id);
+    const wrapper = group('a').nodes.find(node => node.key && node.key.startsWith('row/'));
+    const row = wrapper.nodes[0];
+    const source = row.nodes[0].nodes.find(node => node.onPointerDown);
+    source.onPointerDown({ button: 'left', x: 12, y: 14 });
+    source.onPointerMove({ x: 12, y: 70 }); // project b row starts at y=113; row top is 56
+    ui.advance(20);
+    assert.ok(root().nodes.find(node => node.key === 'moving-chat'));
+    source.onPointerUp({ x: 12, y: 70 });
+    await ui.settle();
+    await ui.settle();
+    ui.advance(200);
+    assert.deepEqual(ui.requests.find(request => request[1].endsWith('/move')), [
+        'POST', '/api/session/mover/move', { directory: '/work/beta', delivery: 'queue' },
+        { server: 'wsl', directory: '/work/alpha', timeout: 30 },
+    ]);
+    assert.equal(values.assignments[address(chats[0])], 'b');
+    assert.deepEqual(values.ordering.lists.b, ['wsl\0mover', 'wsl\0target']);
 });
 
 test('hidden busy chats behind the chat page do not keep the loader timer running', () => {

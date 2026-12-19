@@ -4,7 +4,7 @@
 
 ![OpenCode Projects preview](assets/preview.png)
 
-Sidebar plugin for OpenCode Desktop. Chats are grouped into projects inside each server, giving a clear server → project → chat path. Moving a chat between projects leaves files on disk unchanged.
+Sidebar plugin for OpenCode Desktop. Chats are grouped into projects inside each server, giving a clear server → project → chat path. Moving a chat to another project changes its OpenCode project directory through the server API; files on disk stay where they are.
 
 ## Benefits
 
@@ -12,6 +12,7 @@ Sidebar plugin for OpenCode Desktop. Chats are grouped into projects inside each
 - Projects per server: create from the server header, rename, delete, and reorder.
 - Manual or Recent sorting for servers, projects, and chats, with per-project chat sorting.
 - Smooth drag-and-drop at every level and a context menu for moving chats within a server.
+- Real project moves through OpenCode's session move API, with a working directory per project.
 - Move or detach chats from OpenCode's native session menu, with project badges on native session rows and a project picker in the session header.
 - Clear statuses: permission requests and questions, errors that clear after viewing, unread replies, and working chats; collapsed sections show the top priority status.
 - Six chats per page with "Load more", JSON export, and English/Russian UI.
@@ -27,6 +28,10 @@ Click a server or project name to collapse or expand it; click "Projects" to col
 **Smart collapse** is enabled by default in Settings: servers stay open, projects start collapsed, and each collapsed project shows chats with a status (working, waiting for permission or an answer, error, unread) plus the currently selected chat. Idle chats stay hidden. A project can still be expanded manually; toggling Smart collapse off and on collapses all projects again, while turning it off restores the normal tree. Reopening a project resets its chat page to six.
 
 Drag a server icon, folder icon, or chat handle to reorder items in Manual mode. Drop a chat on a project header to make it first. Cross-server moves are blocked; the chat context menu lists projects from the same server.
+
+Moving a chat to another project by drag-and-drop, the chat menu, or the native session menu really moves it: the plugin calls the server's session move endpoint with the target project's working directory, so later turns run in that project. Busy chats use queue delivery and move after the current turn finishes. If the server rejects the move, the chat stays in its source project. Moving to Unassigned only detaches the chat from the plugin project.
+
+A project's Working directory can be changed from its context menu; legacy projects whose chats already share one directory get it automatically, and other projects ask for it on the first move or new chat. New chats in a project use that directory.
 
 The sliders button or right-click on the Projects heading opens **Settings**. Its **Sorting** submenu contains Server sorting, Project sorting, and Chat sorting, each with Manual and Recent choices. A project's context menu sets Chat sorting for that project. Recent mode hides drag handles and sorts by activity, treating chats that are still working as the freshest even before their saved timestamp advances; Manual mode keeps the chosen order.
 
@@ -46,7 +51,7 @@ node --test test/sidebar.test.cjs
 
 ## Русский
 
-Плагин боковой панели OpenCode Desktop. Чаты объединяются в проекты внутри серверов, поэтому путь к каждому чату: сервер → проект → чат. Перенос чата между проектами не меняет файлы на диске.
+Плагин боковой панели OpenCode Desktop. Чаты объединяются в проекты внутри серверов, поэтому путь к каждому чату: сервер → проект → чат. Перенос чата в другой проект меняет его рабочий каталог в OpenCode через API сервера; файлы на диске остаются на местах.
 
 ### Преимущества
 
@@ -54,6 +59,7 @@ node --test test/sidebar.test.cjs
 - Проекты внутри серверов: создание из заголовка сервера, переименование, удаление и изменение порядка.
 - Ручная сортировка или по недавним для серверов, проектов и чатов; у каждого проекта свой режим сортировки чатов.
 - Плавное перетаскивание на всех уровнях и контекстное меню для переноса чатов внутри сервера.
+- Настоящий перенос чатов через API сессий OpenCode и рабочий каталог у каждого проекта.
 - Перенос и открепление чатов из нативного меню сессии OpenCode, бейджи проектов в нативных строках сессий и выбор проекта в заголовке сессии.
 - Понятные статусы: запрос разрешения и вопрос, ошибка со сбросом после просмотра, непрочитанный ответ и работающий чат; свёрнутые разделы показывают самый важный статус.
 - По шесть чатов на странице с кнопкой «Загрузить ещё», экспорт в JSON и интерфейс на английском и русском.
@@ -69,6 +75,10 @@ node --test test/sidebar.test.cjs
 **Умное сворачивание** включено по умолчанию в «Настройках»: серверы остаются раскрытыми, проекты начинают свёрнутыми, а каждый свёрнутый проект показывает чаты со статусами (в работе, ожидает разрешения или ответа, ошибка, непрочитанный ответ) и выбранный сейчас чат. Обычные чаты скрыты. Проект можно раскрыть вручную; переключение «Умного сворачивания» выключить и включить снова сворачивает все проекты заново, а выключение возвращает обычное дерево. Повторное раскрытие проекта снова показывает первые шесть чатов.
 
 В ручном режиме тяните иконку сервера, иконку папки или ручку чата, чтобы изменить порядок. Бросьте чат на заголовок проекта, чтобы поставить его первым. Перенос между серверами запрещён; контекстное меню чата показывает проекты его сервера.
+
+Перенос чата в другой проект перетаскиванием, через меню чата или нативное меню сессии действительно перемещает его: плагин вызывает endpoint переноса сессии с рабочим каталогом целевого проекта, поэтому следующие ходы выполняются уже в нём. Работающие чаты переносятся с доставкой `queue`, после завершения текущего хода. Если сервер отклонил перенос, чат остаётся в исходном проекте. Перенос в «Без проекта» только открепляет чат от проекта плагина.
+
+Рабочий каталог проекта можно изменить в контекстном меню проекта; у старых проектов, где все чаты уже лежат в одном каталоге, он определяется автоматически, а у остальных запрашивается при первом переносе или новом чате. Новые чаты в проекте используют этот каталог.
 
 Кнопка с ползунками или правый клик по заголовку «Проекты» открывает **Настройки**. В подменю **Сортировка** находятся сортировка серверов, проектов и чатов, у каждой есть режимы «Вручную» и «Недавние». Контекстное меню проекта задаёт сортировку его чатов. В режиме «Недавние» ручки скрыты, порядок идёт по активности: работающие чаты считаются самыми свежими, даже пока их сохранённая отметка времени не обновилась. В ручном режиме сохраняется выбранный порядок.
 

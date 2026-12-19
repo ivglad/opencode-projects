@@ -48,12 +48,13 @@ module.exports = desktop.defineWindow(ctx => {
     const owned = new Map();
 
     function syncOwners() {
-        if (typeof sessions.SetOwner !== 'function') return;
         let chats;
         try {
             chats = sessions.List({ server: '*' }) || [];
             if (!chats.length) chats = sessions.List() || [];
         } catch (_) { return; }
+        if (chats.length) data.learnDirectories(chats);
+        if (typeof sessions.SetOwner !== 'function') return;
         const names = new Map((data.all() || []).map(project => [project.id, project.name]));
         const next = new Map();
         for (const chat of chats) {
@@ -641,7 +642,7 @@ module.exports = desktop.defineWindow(ctx => {
                     target = null;
                     animateOffsets(null);
                     redraw();
-                    if (hit) data.drop(servers, source, hit.id, hit.anchor, hit.placement, hit.serverKey);
+                    if (hit) menu.drop(servers, source, hit.id, hit.anchor, hit.placement, hit.serverKey);
                 }),
             });
             return ui.frame({ key, w: 24, h: rowHeight, center: true, cursor: 'grab', help: text('drag') }, [content, pointer]);
@@ -742,7 +743,9 @@ module.exports = desktop.defineWindow(ctx => {
             const id = project.id;
             const visible = closed ? collapsedRows(group) : null;
             const folder = ui.icon('folder', { size: 16, color: 'icon-weak' });
-            const header = [ui.text(project.name, Object.assign({}, type, { color: 'text-muted', help: project.name }))];
+            const header = [ui.text(project.name, Object.assign({}, type, {
+                color: 'text-muted', help: project.directory ? project.name + ' · ' + project.directory : project.name,
+            }))];
             let headerSignal = group.signal;
             if (closed && visible && visible.length &&
                 (order.smartCollapse || group.signal === 'busy')) {

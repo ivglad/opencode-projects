@@ -321,6 +321,48 @@ function catalog(store, uuid) {
         return all().filter(project => ownerOf(project, currentLinks) === key);
     }
 
+    function setDirectory(id, directory) {
+        const current = all();
+        const target = current.find(project => project.id === id);
+        if (!target) return;
+        const nextValue = typeof directory === 'string' ? directory.trim() : '';
+        if ((target.directory || '') === nextValue) return;
+        projects.Set(current.map(project => {
+            if (project.id !== id) return project;
+            const next = Object.assign({}, project);
+            if (nextValue) next.directory = nextValue;
+            else delete next.directory;
+            return next;
+        }));
+    }
+
+    // Bind legacy folders to a real project directory when all their chats
+    // already share one. Mixed-directory folders stay explicit-choice only.
+    function learnDirectories(chats) {
+        const current = all();
+        if (!current.some(project => !project.directory)) return;
+        const currentLinks = links();
+        const byProject = Object.create(null);
+        for (const chat of chats || []) {
+            if (!chat || !chat.id || chat.parentId || !chat.directory) continue;
+            const projectId = currentLinks[address(chat)];
+            if (!projectId || projectId === inbox) continue;
+            const project = current.find(item => item.id === projectId);
+            if (!project || project.directory || ownerOf(project, currentLinks) !== host(chat)) continue;
+            if (!byProject[projectId]) byProject[projectId] = new Set();
+            byProject[projectId].add(chat.directory);
+        }
+        let changed = false;
+        const next = current.map(project => {
+            if (project.directory) return project;
+            const directories = byProject[project.id];
+            if (!directories || directories.size !== 1) return project;
+            changed = true;
+            return Object.assign({}, project, { directory: directories.values().next().value });
+        });
+        if (changed) projects.Set(next);
+    }
+
     function place(key, id, first = false) {
         const target = id === inbox ? null : all().find(project => project.id === id);
         if (id !== inbox && !target) return;
@@ -548,6 +590,8 @@ function catalog(store, uuid) {
         assigned,
         save,
         projectsFor,
+        setDirectory,
+        learnDirectories,
         place,
         remove,
         toggle,

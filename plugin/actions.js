@@ -44,13 +44,61 @@ module.exports = function actions(ctx, data, text) {
         return edit(null, owner);
     }
 
+    async function editDirectory(project) {
+        const directory = await prompt(text('directory') + ' · ' + project.name, project.directory || '');
+        if (!directory) return;
+        data.setDirectory(project.id, directory);
+    }
+
+    async function ensureDirectory(project) {
+        if (project && project.directory) return project.directory;
+        if (!project) return null;
+        try {
+            const sessions = ctx.GetService('Sessions');
+            const directories = new Set();
+            const owner = normalize(project.serverId || defaultServer());
+            for (const chat of sessions.List({ server: owner }) || []) {
+                if (!chat || chat.parentId || !chat.directory) continue;
+                if (data.assigned(address(chat)) === project.id) directories.add(chat.directory);
+            }
+            if (directories.size === 1) {
+                const directory = directories.values().next().value;
+                data.setDirectory(project.id, directory);
+                return directory;
+            }
+        } catch (_) { /* Fall back to asking for the directory. */ }
+        const directory = await prompt(text('directory') + ' · ' + project.name, '');
+        if (!directory) return null;
+        data.setDirectory(project.id, directory);
+        return directory;
+    }
+
+    async function moveSession(chat, directory) {
+        const scope = { server: host(chat), timeout: 30 };
+        if (chat.directory) scope.directory = chat.directory;
+        const reply = await api.RequestAsync('POST', '/api/session/' + api.EncodeUri(chat.id) + '/move',
+            { directory, delivery: 'queue' }, scope);
+        if (!reply || !reply.ok) throw new Error(reply && (reply.error || 'HTTP ' + reply.status) || text('failure'));
+    }
+
+    async function moveInto(chat, project) {
+        const directory = await ensureDirectory(project);
+        if (!directory) return false;
+        await moveSession(chat, directory);
+        return true;
+    }
+
     async function projectMenu(event, group, servers) {
         const project = group.project;
         const sortItems = ['manual', 'updated'].map(mode => ({
             id: 'order/' + mode, title: text('sort.' + mode), checked: group.mode === mode,
         }));
         const items = [];
-        if (project.id !== inbox) items.push(option('edit', text('rename')));
+        if (project.id !== inbox) {
+            items.push(option('edit', text('rename')));
+            items.push({ id: 'directory', title: text('directory') + '…',
+                detail: project.directory || undefined });
+        }
         items.push(option('add', text('create')));
         items.push({ id: 'sort', title: text('sortChats'), children: sortItems });
         if (project.id !== inbox) items.push(divider, { id: 'remove', title: text('remove'), danger: true });
@@ -61,6 +109,7 @@ module.exports = function actions(ctx, data, text) {
             return;
         }
         if (result === 'edit') await edit(project, group.serverKey);
+        if (result === 'directory') await editDirectory(project);
         if (result === 'add') await edit(null, group.serverKey);
         if (result === 'remove' && await confirm(project.name, text('keepChats'))) {
             data.remove(project.id);
@@ -135,9 +184,25 @@ module.exports = function actions(ctx, data, text) {
         if (choice.id === 'new') {
             const created = await edit(null, server);
             if (!created) return;
+            const project = data.all().find(item => item.id === created);
+            const directory = await ensureDirectory(project);
+            if (!directory) { data.remove(created); return; }
+            try {
+                await moveSession(chat, directory);
+            } catch (error) {
+                data.remove(created);
+                throw error;
+            }
             data.place(address(chat), created);
             return;
         }
+        if (choice.id === inbox) {
+            data.place(address(chat), inbox);
+            return;
+        }
+        if (choice.id === data.assigned(address(chat))) return;
+        const project = data.all().find(item => item.id === choice.id);
+        if (!project || !await moveInto(chat, project)) return;
         data.place(address(chat), choice.id);
     }
 
@@ -184,8 +249,12 @@ module.exports = function actions(ctx, data, text) {
         if (creating[lock]) return;
         creating[lock] = true;
         try {
-            const scope = await locationFor(group);
+            const scope = group.project.directory
+                ? { server: normalize(group.serverKey || group.project.serverId || defaultServer()),
+                    directory: group.project.directory }
+                : await locationFor(group);
             if (!scope || !data.all().some(project => project.id === id)) return;
+            data.setDirectory(id, scope.directory);
             const reply = await api.RequestAsync('POST', '/api/session', { location: { directory: scope.directory } }, scope);
             if (!reply.ok) throw new Error(reply.error || 'HTTP ' + reply.status);
             const session = reply.json && reply.json.data;
@@ -247,13 +316,56 @@ module.exports = function actions(ctx, data, text) {
         if (!id) return;
         if (id === 'open') return visit(row.chat);
         if (id === 'detach') return data.place(row.key, inbox);
-        if (id.startsWith('to/')) return data.place(row.key, id.slice(3));
+        if (id.startsWith('to/')) {
+            const targetId = id.slice(3);
+            if (targetId === parent) return;
+            const project = data.all().find(item => item.id === targetId);
+            if (!project || !await moveInto(row.chat, project)) return;
+            data.place(row.key, targetId);
+            return;
+        }
         if (id === 'add') {
             const target = await edit(null, server);
-            if (target) data.place(row.key, target);
+            if (!target) return;
+            const project = data.all().find(item => item.id === target);
+            const directory = await ensureDirectory(project);
+            if (!directory) { data.remove(target); return; }
+            try {
+                await moveSession(row.chat, directory);
+            } catch (error) {
+                data.remove(target);
+                throw error;
+            }
+            data.place(row.key, target);
             return;
         }
         await remote(row, id);
+    }
+
+    async function drop(servers, payload, projectId, anchor, placement, serverKey) {
+        if (!payload || !payload.startsWith('chat:')) {
+            data.drop(servers, payload, projectId, anchor, placement, serverKey);
+            return;
+        }
+        const key = payload.slice(5);
+        const flat = (servers || []).flatMap(server => server.projects || []);
+        let row = null;
+        for (const group of flat) {
+            row = (group.rows || []).find(item => item.key === key) || null;
+            if (row) break;
+        }
+        if (!row) return;
+        const current = data.assigned(key);
+        if (projectId === inbox || projectId === current) {
+            data.drop(servers, payload, projectId, anchor, placement, serverKey);
+            return;
+        }
+        const project = data.all().find(item => item.id === projectId);
+        if (!project) return;
+        const chat = row.chat;
+        if (normalize(project.serverId || serverKey) !== host(chat)) return;
+        if (!await moveInto(chat, project)) return;
+        data.drop(servers, payload, projectId, anchor, placement, serverKey);
     }
 
     function guard(task) {
@@ -273,5 +385,6 @@ module.exports = function actions(ctx, data, text) {
         detachChat: guard(detachChat),
         projectMenu: guard(projectMenu),
         chatMenu: guard(chatMenu),
+        drop: guard(drop),
     };
 };
