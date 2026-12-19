@@ -24,7 +24,7 @@ Copy `plugin/` into `plugins/opencode-projects/` in the Desktop profile director
 
 Click a server or project name to collapse or expand it; click "Projects" to collapse the panel. The plus button in a server header creates a project in that server, and the plus in the Projects header uses the active server.
 
-Collapsing a project hides idle chats, but any chat still working stays visible with its loader. Reopening the project resets its chat page to six.
+**Smart collapse** is enabled by default in the sliders menu: servers stay open, projects start collapsed, and each collapsed project shows chats with a status (working, waiting for permission or an answer, error, unread) plus the currently selected chat. Idle chats stay hidden. A project can still be expanded manually; toggling Smart collapse off and on collapses all projects again, while turning it off restores the normal tree. Reopening a project resets its chat page to six.
 
 Drag a server icon, folder icon, or chat handle to reorder items in Manual mode. Drop a chat on a project header to make it first. Cross-server moves are blocked; the chat context menu lists projects from the same server.
 
@@ -66,7 +66,7 @@ node --test test/sidebar.test.cjs
 
 Клик по названию сервера или проекта сворачивает и раскрывает его; клик по «Проекты» сворачивает панель. Кнопка «плюс» в заголовке сервера создаёт проект в этом сервере, а «плюс» в общем заголовке использует активный сервер.
 
-При сворачивании проекта бездействующие чаты скрываются, но работающие чаты остаются на виду вместе с лоадером. Повторное раскрытие снова показывает первые шесть чатов.
+**Умное сворачивание** включено по умолчанию в меню с ползунками: серверы остаются раскрытыми, проекты начинают свёрнутыми, а каждый свёрнутый проект показывает чаты со статусами (в работе, ожидает разрешения или ответа, ошибка, непрочитанный ответ) и выбранный сейчас чат. Обычные чаты скрыты. Проект можно раскрыть вручную; переключение «Умного сворачивания» выключить и включить снова сворачивает все проекты заново, а выключение возвращает обычное дерево. Повторное раскрытие проекта снова показывает первые шесть чатов.
 
 В ручном режиме тяните иконку сервера, иконку папки или ручку чата, чтобы изменить порядок. Бросьте чат на заголовок проекта, чтобы поставить его первым. Перенос между серверами запрещён; контекстное меню чата показывает проекты его сервера.
 

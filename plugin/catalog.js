@@ -65,6 +65,8 @@ function ownerOf(folder, links) {
 function sections(projects, links, collapsed, chats, current, inboxTitle, order, marks, listedServers) {
     const servers = [];
     const serverMap = Object.create(null);
+    const smart = order.smartCollapse === true;
+    const opened = smart && order.smartExpanded || {};
 
     function addServer(key, name) {
         const serverKey = normalize(key);
@@ -77,7 +79,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
                 signal: 'idle',
                 active: false,
                 updated: 0,
-                closed: collapsed['server:' + serverKey] === true,
+                closed: smart ? false : collapsed['server:' + serverKey] === true,
             };
             serverMap[serverKey] = node;
             servers.push(node);
@@ -109,7 +111,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
             active: false,
             updated: 0,
             mode: modeFor(order, scope),
-            closed: !!collapsed[project.id],
+            closed: smart ? !opened[project.id] : !!collapsed[project.id],
         };
         projectGroups[project.id] = group;
         server.projects.push(group);
@@ -127,9 +129,11 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
                 active: false,
                 updated: 0,
                 mode: modeFor(order, scope),
-                closed: Object.prototype.hasOwnProperty.call(collapsed, scope)
-                    ? !!collapsed[scope]
-                    : collapsed[inbox] !== false,
+                closed: smart
+                    ? !opened[scope]
+                    : Object.prototype.hasOwnProperty.call(collapsed, scope)
+                        ? !!collapsed[scope]
+                        : collapsed[inbox] !== false,
                 inbox: true,
             };
         }
@@ -240,6 +244,8 @@ function catalog(store, uuid) {
             chats: value.chats || 'updated',
             modes: Object.assign({}, value.modes),
             lists: Object.assign({}, value.lists),
+            smartCollapse: value.smartCollapse !== false,
+            smartExpanded: Object.assign({}, value.smartExpanded),
         };
     }
     const all = () => projects.Get() || [];
@@ -344,6 +350,7 @@ function catalog(store, uuid) {
         const order = settings();
         delete order.lists[id];
         if (order.modes) delete order.modes[id];
+        if (order.smartExpanded) delete order.smartExpanded[id];
         ordering.Set(order);
         const next = Object.assign({}, links());
         for (const key of Object.keys(next)) if (next[key] === id) delete next[key];
@@ -356,12 +363,22 @@ function catalog(store, uuid) {
 
     function toggle(group) {
         const key = group.scope || group.project.id;
+        const order = settings();
+        if (order.smartCollapse) {
+            const expanded = Object.assign({}, order.smartExpanded);
+            if (group.closed) expanded[key] = true;
+            else delete expanded[key];
+            order.smartExpanded = expanded;
+            ordering.Set(order);
+            return;
+        }
         const flags = Object.assign({}, closed.Get());
         flags[key] = !group.closed;
         closed.Set(flags);
     }
 
     function toggleServer(server) {
+        if (settings().smartCollapse) return;
         const key = 'server:' + server.key;
         const flags = Object.assign({}, closed.Get());
         flags[key] = !server.closed;
@@ -369,11 +386,21 @@ function catalog(store, uuid) {
     }
 
     function openServer(serverKey) {
+        if (settings().smartCollapse) return;
         const key = 'server:' + normalize(serverKey);
         const flags = Object.assign({}, closed.Get());
         if (flags[key] === false) return;
         flags[key] = false;
         closed.Set(flags);
+    }
+
+    function setSmartCollapse(enabled) {
+        const order = settings();
+        const next = !!enabled;
+        if (order.smartCollapse === next) return;
+        order.smartCollapse = next;
+        if (next) order.smartExpanded = {};
+        ordering.Set(order);
     }
 
     function initialize(seed) {
@@ -526,6 +553,7 @@ function catalog(store, uuid) {
         toggle,
         toggleServer,
         openServer,
+        setSmartCollapse,
         initialize,
         migrate,
         sort,

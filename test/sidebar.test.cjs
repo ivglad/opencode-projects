@@ -242,6 +242,7 @@ test('per-folder sorting, project drag rules, server scoping and hidden empty in
             { id: 'b', name: 'B', serverId: 'wsl' },
             { id: 'l', name: 'Local project', serverId: 'local' },
         ],
+        ordering: { smartCollapse: false },
     };
     let id = 0;
     const db = catalog(memory(values), () => 'new' + (++id));
@@ -391,7 +392,7 @@ test('recent chats treat working chats as freshest across rows, projects and ser
             address(chat), chat.id === 'local-newest' ? 'c' : chat.id === 'beta-new' ? 'b' : 'a',
         ])),
         collapsed: {},
-        ordering: { servers: 'updated', projects: 'updated', chats: 'updated' },
+        ordering: { servers: 'updated', projects: 'updated', chats: 'updated', smartCollapse: false },
     };
     const db = catalog(memory(values), () => 'new');
     const tree = db.read(chats, null, 'Other', {}, []);
@@ -414,6 +415,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
         folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
         assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
         collapsed: {},
+        ordering: { smartCollapse: false },
     };
     const ui = createUi({ values, chats, routed: chats[0] });
     const root = () => ui.render();
@@ -433,8 +435,8 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
 
     assert.equal(rowWrappers().length, 6);
     assert.equal(moreNode().nodes[0].value, strings['nav.loadMore']);
-    assert.equal(root().maxH, 520);
-    assert.equal(tree().maxH, 492);
+    assert.equal(root().maxH, 620);
+    assert.equal(tree().maxH, 592);
     assert.equal(serverRow().nodes[0].nodes[0].value, 'server');
     assert.equal(serverRow().nodes[0].nodes[0].color, 'text-faint');
     assert.equal(serverRow().nodes[1].nodes[0].value, 'wsl');
@@ -451,11 +453,16 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     ui.setMenu(null);
     await root().nodes[0].nodes[1].onPress();
     const settingsMenu = ui.menus.at(-1);
-    assert.deepEqual(settingsMenu.items.map(item => [item.title, item.detail]), [
+    assert.deepEqual(settingsMenu.items.slice(0, 3).map(item => [item.title, item.detail]), [
         [strings['nav.sortServers'], strings['nav.sort.manual']],
         [strings['nav.sortProjects'], strings['nav.sort.manual']],
         [strings['nav.sortChats'], strings['nav.sort.updated']],
     ]);
+    assert.equal(settingsMenu.items[3].kind, 'separator');
+    assert.deepEqual(
+        [settingsMenu.items[4].id, settingsMenu.items[4].title, settingsMenu.items[4].checked],
+        ['smart-collapse', strings['nav.smartCollapse'], false],
+    );
     assert.deepEqual(settingsMenu.items[0].children.map(item => [item.title, item.checked]), [
         [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
     ]);
@@ -660,6 +667,7 @@ test('rows show servers at the top, age on idle chats, and hide time during stat
         ],
         assignments: Object.fromEntries(chats.map((chat, index) => [address(chat), index === 0 ? 'remote' : 'local'])),
         collapsed: {},
+        ordering: { smartCollapse: false },
     };
     const ui = createUi({
         values, chats, now, routed: null,
@@ -724,6 +732,7 @@ test('collapsed projects keep running chats visible and hide idle chats', () => 
         folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
         assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
         collapsed: {},
+        ordering: { smartCollapse: false },
     };
     const ui = createUi({ values, chats });
     const group = () => ui.render().nodes[1].nodes[0].nodes[1].nodes[0];
@@ -756,11 +765,112 @@ test('collapsed projects keep running chats visible and hide idle chats', () => 
     assert.ok(rowTail(rows()[0]).nodes[0].key.startsWith('radar/chat/'));
 });
 
+test('smart collapse defaults on, forces servers open and keeps status or selected chats', async () => {
+    const idles = Array.from({ length: 6 }, (_, index) => ({
+        id: 'idle' + index, title: 'Idle ' + index, serverId: 'wsl', directory: '/test',
+        updated: 100 - index, status: 'idle',
+    }));
+    const chats = [
+        ...idles,
+        { id: 'busy', title: 'Busy task', serverId: 'wsl', directory: '/test', updated: 2, status: 'busy', busy: true },
+        { id: 'waiting', title: 'Waiting task', serverId: 'wsl', directory: '/test', updated: 3, status: 'waiting-question', busy: true },
+        { id: 'error', title: 'Error task', serverId: 'wsl', directory: '/test', updated: 4, status: 'error' },
+        { id: 'unread', title: 'Unread task', serverId: 'wsl', directory: '/test', updated: 5, status: 'idle' },
+        { id: 'selected', title: 'Selected idle', serverId: 'wsl', directory: '/test', updated: 6, status: 'idle' },
+    ];
+    const values = {
+        folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
+        assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
+        collapsed: { 'server:wsl': true, a: true },
+    };
+    const ui = createUi({
+        values, chats, routed: chats.find(chat => chat.id === 'selected'),
+        servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }],
+        serverRequest: async () => ({
+            ok: true,
+            json: { data: [{ id: 'unread', outcome: 'succeeded', time: { idle: 10, viewed: 5 } }] },
+        }),
+    });
+    const root = () => ui.render();
+    const srv = () => root().nodes[1].nodes[0];
+    const serverToggle = () => srv().nodes[0].nodes[1];
+    const group = () => srv().nodes[1].nodes[0];
+    const header = () => group().nodes[0].nodes[0].nodes[1];
+    const rows = () => group().nodes.filter(node => node.key && node.key.startsWith('row/'));
+    const rowTitle = wrapper => wrapper.nodes[0].nodes[1].nodes[0].value;
+    const connect = async () => { await ui.advance(0); await ui.settle(); };
+
+    assert.equal(catalog(memory({}), () => 'id').settings().smartCollapse, true,
+        'smart collapse is enabled by default');
+    root();
+    await connect();
+    assert.equal(srv().nodes[1].key, 'server-projects/wsl', 'smart collapse forces a stored closed server open');
+    assert.equal(serverToggle().onPress, undefined, 'servers cannot be collapsed while smart collapse is on');
+    assert.ok(header().label.endsWith(strings['nav.expand']), 'projects start collapsed');
+    assert.equal(header().nodes.length, 1, 'visible status rows replace the duplicate project badge');
+    assert.deepEqual(rows().map(rowTitle), [
+        'Waiting task', 'Busy task', 'Selected idle', 'Unread task', 'Error task',
+    ], 'collapsed project shows all statuses and the selected chat across every page');
+    assert.equal(rows().some(wrapper => rowTitle(wrapper).startsWith('Idle ')), false);
+
+    // Manual expansion still works and persists while smart collapse stays enabled.
+    header().onPress();
+    assert.equal(values.ordering.smartCollapse, true);
+    assert.equal(values.ordering.smartExpanded.a, true);
+    assert.ok(header().label.endsWith(strings['nav.collapse']));
+    assert.equal(rows().length, 6, 'expanded project keeps the six-chat page');
+    assert.ok(group().nodes.some(node => node.key && node.key.startsWith('more/a')));
+    assert.ok(rows().some(wrapper => rowTitle(wrapper) === 'Idle 0'));
+    assert.equal(values.collapsed['server:wsl'], true, 'normal stored collapse flags stay untouched');
+    const reopened = createUi({ values, chats, routed: chats.find(chat => chat.id === 'selected'),
+        serverRequest: async () => ({ ok: true, json: { data: [] } }) });
+    const reopenedTree = reopened.render().nodes[1];
+    const reopenedGroup = reopenedTree.nodes[0].nodes[1].nodes[0];
+    assert.ok(reopenedGroup.nodes[0].nodes[0].nodes[1].label.endsWith(strings['nav.collapse']),
+        'manual expansion persists under smart collapse');
+
+    header().onPress();
+    assert.equal(values.ordering.smartExpanded.a, undefined);
+    assert.ok(header().label.endsWith(strings['nav.expand']));
+    assert.deepEqual(rows().map(rowTitle), [
+        'Waiting task', 'Busy task', 'Selected idle', 'Unread task', 'Error task',
+    ]);
+
+    // Selecting another idle chat replaces the previous selected row.
+    const idleNew = chats.find(chat => chat.id === 'idle0');
+    ui.setRouted(idleNew);
+    ui.fireRouted(idleNew);
+    assert.deepEqual(rows().map(rowTitle), [
+        'Waiting task', 'Busy task', 'Idle 0', 'Unread task', 'Error task',
+    ]);
+    header().onPress();
+    assert.equal(values.ordering.smartExpanded.a, true);
+
+    // Reopening the option through the settings menu restores collapsed servers
+    // and resets manual expansions on the next enable.
+    ui.setMenu('smart-collapse');
+    await root().nodes[0].nodes[1].onPress();
+    assert.equal(values.ordering.smartCollapse, false);
+    assert.equal(srv().nodes[1].key, 'server-closed/wsl', 'disabling restores stored server collapse');
+    assert.equal(serverToggle().onPress instanceof Function, true);
+    ui.setMenu('smart-collapse');
+    await root().nodes[0].nodes[1].onPress();
+    assert.equal(values.ordering.smartCollapse, true);
+    assert.deepEqual(values.ordering.smartExpanded, {}, 're-enabling collapses every project again');
+    assert.equal(srv().nodes[1].key, 'server-projects/wsl');
+    assert.ok(header().label.endsWith(strings['nav.expand']));
+    assert.deepEqual(rows().map(rowTitle), [
+        'Waiting task', 'Busy task', 'Idle 0', 'Unread task', 'Error task',
+    ]);
+    assert.equal(serverToggle().onPress, undefined);
+});
+
 test('marks refresh paints unread, clears viewed errors, and clears routed chats', async () => {
     const values = {
         folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
         assignments: {},
         collapsed: {},
+        ordering: { smartCollapse: false },
     };
     const chats = [
         { id: 'u', title: 'Completed', serverId: 'wsl', directory: '/test', updated: 4, status: 'idle' },
@@ -888,6 +998,7 @@ test('multiple loaders share one phase with unique keys and keep ticking', () =>
         ],
         assignments: { [address(chats[0])]: 'one', [address(chats[1])]: 'two' },
         collapsed: {},
+        ordering: { smartCollapse: false },
     };
     const ui = createUi({ values, chats });
     const collect = () => {

@@ -7,8 +7,9 @@ const actions = require('./actions');
 
 const rowHeight = 28;
 const pageSize = 6;
-// Native Recent rows render at 47pt; leave room for at least five of them.
-const maxHeight = 520;
+// Native Recent rows with time/project metadata render at 47pt; leave room
+// for about three of them below this plugin instead of four or five.
+const maxHeight = 620;
 const gap = 1;
 const serverGap = 10;
 const sectionSpacing = 10;
@@ -374,10 +375,19 @@ module.exports = desktop.defineWindow(ctx => {
                 detail: text('sort.' + order[kind]),
                 children: choices(kind, order[kind]),
             }));
+            sortRows.push({ kind: 'separator' }, {
+                id: 'smart-collapse',
+                title: text('smartCollapse'),
+                checked: order.smartCollapse,
+            });
             const position = event && event.x != null ? { x: event.x, y: event.y } : { anchorKey: 'sorting' };
             const picked = await ctx.GetService('Menu').OpenAsync(Object.assign(position, {
                 label: text('sort'), items: sortRows,
             }));
+            if (picked === 'smart-collapse') {
+                data.setSmartCollapse(!order.smartCollapse);
+                return;
+            }
             if (picked) {
                 const parts = picked.split('/');
                 data.sort(parts[0], parts[1], servers);
@@ -401,12 +411,15 @@ module.exports = desktop.defineWindow(ctx => {
             return Math.min(group.rows.length, loaded[group.scope] || pageSize);
         }
 
-        function runningRows(group) {
+        function collapsedRows(group) {
+            if (order.smartCollapse) {
+                return group.rows.filter(row => row.signal !== 'idle' || row.active);
+            }
             return group.rows.filter(row => row.signal === 'busy');
         }
 
         function groupBodyHeight(group) {
-            if (group.closed) return runningRows(group).length * rowHeight;
+            if (group.closed) return collapsedRows(group).length * rowHeight;
             if (!group.rows.length) return rowHeight;
             const shown = shownCount(group);
             return (shown + (shown < group.rows.length ? 1 : 0)) * rowHeight;
@@ -714,10 +727,14 @@ module.exports = desktop.defineWindow(ctx => {
         function section(group) {
             const { project, rows, closed } = group;
             const id = project.id;
-            const running = closed ? runningRows(group) : null;
+            const visible = closed ? collapsedRows(group) : null;
             const folder = ui.icon('folder', { size: 16, color: 'icon-weak' });
             const header = [ui.text(project.name, Object.assign({}, type, { color: 'text-muted', help: project.name }))];
-            const headerSignal = closed && group.signal === 'busy' && running.length ? 'idle' : group.signal;
+            let headerSignal = group.signal;
+            if (closed && visible && visible.length &&
+                (order.smartCollapse || group.signal === 'busy')) {
+                headerSignal = 'idle';
+            }
             if (closed && headerSignal !== 'idle') {
                 header.push(indicator(headerSignal, text(headerSignal), 'group/' + groupKey(group)));
             }
@@ -747,7 +764,7 @@ module.exports = desktop.defineWindow(ctx => {
             }
             const contents = [destination(id, null, [ui.frame(props, controls)])];
             if (closed) {
-                for (const item of running) contents.push(chatLine(item, group));
+                for (const item of visible) contents.push(chatLine(item, group));
             } else {
                 if (!rows.length) {
                     contents.push(ui.text(text('empty'), { key: 'empty/' + groupKey(group), pl: 32, size: 12,
@@ -772,7 +789,8 @@ module.exports = desktop.defineWindow(ctx => {
         }
 
         function serverHeader(node) {
-            const label = node.name + ' · ' + text(node.closed ? 'expand' : 'collapse');
+            const locked = order.smartCollapse;
+            const label = locked ? node.name : node.name + ' · ' + text(node.closed ? 'expand' : 'collapse');
             const icon = serverHandle(node, ui.icon('server', {
                 key: 'server-icon/' + node.key, size: 16, color: 'text-faint', hoverGroupColor: 'text-strong',
             }));
@@ -784,9 +802,13 @@ module.exports = desktop.defineWindow(ctx => {
             if (node.closed && node.signal !== 'idle') {
                 header.push(indicator(node.signal, text(node.signal), 'server/' + node.key));
             }
-            const toggle = ui.frame({ direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight,
-                gap: 8, pr: 8, role: 'button', label, onPress: bind(() => data.toggleServer(node)),
-            }, header);
+            const toggleProps = { direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight, gap: 8, pr: 8 };
+            if (!locked) {
+                toggleProps.role = 'button';
+                toggleProps.label = label;
+                toggleProps.onPress = bind(() => data.toggleServer(node));
+            }
+            const toggle = ui.frame(toggleProps, header);
             const labelText = text('newProject') + ' · ' + node.name;
             const controls = [icon, toggle, ui.frame({ revealOnHover: true, pr: 4, shrink: false }, [
                 ui.iconButton({ key: 'new-project/' + node.key, icon: 'plus', variant: 'ghost', size: 'small',
