@@ -33,7 +33,7 @@ Moving a chat to another project by drag-and-drop, the chat menu, or the native 
 
 A project's Working directory can be changed from its context menu; legacy projects whose chats already share one directory get it automatically, and other projects ask for it on the first move or new chat. New chats in a project use that directory.
 
-The sliders button or right-click on the Projects heading opens **Settings**. Its **Sorting** submenu contains Server sorting, Project sorting, and Chat sorting, each with Manual and Recent choices. A project's context menu sets Chat sorting for that project. Recent mode hides drag handles and sorts by activity, treating chats that are still working as the freshest even before their saved timestamp advances; Manual mode keeps the chosen order.
+The sliders button or right-click on the Projects heading opens **Settings**. Its **Sorting** submenu contains Servers, Projects, and Chats, each with Manual and Recent choices. A project's context menu sets Chat sorting for that project. Recent mode hides drag handles and sorts by activity, treating chats that are still working as the freshest even before their saved timestamp advances; Manual mode keeps the chosen order.
 
 Right-click a session in the native sidebar, tab strip, Home, or session header and choose Move to project or Remove from project. The project chip in the session header opens the same picker and shows Unassigned when the chat has no project. Assigned chats get their project name as a badge in native session lists.
 
@@ -80,7 +80,7 @@ node --test test/sidebar.test.cjs
 
 Рабочий каталог проекта можно изменить в контекстном меню проекта; у старых проектов, где все чаты уже лежат в одном каталоге, он определяется автоматически, а у остальных запрашивается при первом переносе или новом чате. Новые чаты в проекте используют этот каталог.
 
-Кнопка с ползунками или правый клик по заголовку «Проекты» открывает **Настройки**. В подменю **Сортировка** находятся сортировка серверов, проектов и чатов, у каждой есть режимы «Вручную» и «Недавние». Контекстное меню проекта задаёт сортировку его чатов. В режиме «Недавние» ручки скрыты, порядок идёт по активности: работающие чаты считаются самыми свежими, даже пока их сохранённая отметка времени не обновилась. В ручном режиме сохраняется выбранный порядок.
+Кнопка с ползунками или правый клик по заголовку «Проекты» открывает **Настройки**. В подменю **Сортировка** находятся «Серверы», «Проекты» и «Чаты», у каждого есть режимы «Вручную» и «Недавние». Контекстное меню проекта задаёт сортировку его чатов. В режиме «Недавние» ручки скрыты, порядок идёт по активности: работающие чаты считаются самыми свежими, даже пока их сохранённая отметка времени не обновилась. В ручном режиме сохраняется выбранный порядок.
 
 В нативной боковой панели, полосе вкладок, на Home или в заголовке сессии откройте контекстное меню чата и выберите «Переместить в проект» или «Убрать из проекта». Название проекта в заголовке сессии открывает тот же выбор; для чата без проекта показывается «Без проекта». У чатов из проектов в нативных списках сессий появляется бейдж с названием проекта.
 

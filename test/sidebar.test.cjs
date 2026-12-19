@@ -492,9 +492,9 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(settingsMenu.items[0].title, strings['nav.sort']);
     const sortingMenu = settingsMenu.items[0].children;
     assert.deepEqual(sortingMenu.map(item => [item.title, item.detail]), [
-        [strings['nav.sortServers'], strings['nav.sort.manual']],
-        [strings['nav.sortProjects'], strings['nav.sort.manual']],
-        [strings['nav.sortChats'], strings['nav.sort.updated']],
+        [strings['nav.sort.servers'], strings['nav.sort.manual']],
+        [strings['nav.sort.projects'], strings['nav.sort.manual']],
+        [strings['nav.sort.chats'], strings['nav.sort.updated']],
     ]);
     assert.equal(settingsMenu.items[1].kind, 'separator');
     assert.deepEqual(

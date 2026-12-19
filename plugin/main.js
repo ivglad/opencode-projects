@@ -368,9 +368,9 @@ module.exports = desktop.defineWindow(ctx => {
                 id: kind + '/' + mode, title: text('sort.' + mode), checked: current === mode,
             }));
             const sortRows = [
-                ['servers', 'sortServers'],
-                ['projects', 'sortProjects'],
-                ['chats', 'sortChats'],
+                ['servers', 'sort.servers'],
+                ['projects', 'sort.projects'],
+                ['chats', 'sort.chats'],
             ].map(([kind, label]) => ({
                 id: kind,
                 title: text(label),
