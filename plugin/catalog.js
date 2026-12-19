@@ -17,6 +17,7 @@ function hostOfKey(key) {
 }
 
 const inbox = '__unassigned';
+const recentHoursOptions = [6, 12, 24, 48];
 const priority = { idle: 0, busy: 1, unread: 2, error: 3, 'waiting-question': 4, 'waiting-permission': 5 };
 
 function inboxScope(serverKey) {
@@ -31,6 +32,9 @@ function activity(chat, mark) {
     return mark === 'unread' ? 'unread' : 'idle';
 }
 
+// Host Session.updated mirrors server time_updated, which advances at step
+// completion as well as other session events, so finished chats sort by
+// their finish/update time and working chats are boosted separately.
 function timestamp(row) {
     return row.chat.updated || row.chat.created || 0;
 }
@@ -67,6 +71,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
     const serverMap = Object.create(null);
     const smart = order.smartCollapse === true;
     const opened = smart && order.smartExpanded || {};
+    const smartClosed = smart && order.smartCollapsedServers || {};
 
     function addServer(key, name) {
         const serverKey = normalize(key);
@@ -79,7 +84,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
                 signal: 'idle',
                 active: false,
                 updated: 0,
-                closed: smart ? false : collapsed['server:' + serverKey] === true,
+                closed: smart ? smartClosed[serverKey] === true : collapsed['server:' + serverKey] === true,
             };
             serverMap[serverKey] = node;
             servers.push(node);
@@ -246,6 +251,9 @@ function catalog(store, uuid) {
             lists: Object.assign({}, value.lists),
             smartCollapse: value.smartCollapse !== false,
             smartExpanded: Object.assign({}, value.smartExpanded),
+            smartCollapsedServers: Object.assign({}, value.smartCollapsedServers),
+            smartRecentHours: recentHoursOptions.includes(Number(value.smartRecentHours))
+                ? Number(value.smartRecentHours) : 24,
         };
     }
     const all = () => projects.Get() || [];
@@ -432,7 +440,15 @@ function catalog(store, uuid) {
     }
 
     function toggleServer(server) {
-        if (settings().smartCollapse) return;
+        const order = settings();
+        if (order.smartCollapse) {
+            const flags = Object.assign({}, order.smartCollapsedServers);
+            if (server.closed) delete flags[server.key];
+            else flags[server.key] = true;
+            order.smartCollapsedServers = flags;
+            ordering.Set(order);
+            return;
+        }
         const key = 'server:' + server.key;
         const flags = Object.assign({}, closed.Get());
         flags[key] = !server.closed;
@@ -440,11 +456,19 @@ function catalog(store, uuid) {
     }
 
     function openServer(serverKey) {
-        if (settings().smartCollapse) return;
-        const key = 'server:' + normalize(serverKey);
+        const key = normalize(serverKey);
+        const order = settings();
+        if (order.smartCollapse) {
+            if (!order.smartCollapsedServers[key]) return;
+            const flags = Object.assign({}, order.smartCollapsedServers);
+            delete flags[key];
+            order.smartCollapsedServers = flags;
+            ordering.Set(order);
+            return;
+        }
         const flags = Object.assign({}, closed.Get());
-        if (flags[key] === false) return;
-        flags[key] = false;
+        if (flags['server:' + key] === false) return;
+        flags['server:' + key] = false;
         closed.Set(flags);
     }
 
@@ -453,7 +477,19 @@ function catalog(store, uuid) {
         const next = !!enabled;
         if (order.smartCollapse === next) return;
         order.smartCollapse = next;
-        if (next) order.smartExpanded = {};
+        if (next) {
+            order.smartExpanded = {};
+            order.smartCollapsedServers = {};
+        }
+        ordering.Set(order);
+    }
+
+    function setRecentHours(hours) {
+        const next = Number(hours);
+        if (!recentHoursOptions.includes(next)) return;
+        const order = settings();
+        if (order.smartRecentHours === next) return;
+        order.smartRecentHours = next;
         ordering.Set(order);
     }
 
@@ -610,6 +646,7 @@ function catalog(store, uuid) {
         toggleServer,
         openServer,
         setSmartCollapse,
+        setRecentHours,
         initialize,
         migrate,
         sort,

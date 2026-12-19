@@ -816,7 +816,7 @@ test('collapsed projects keep running chats visible and hide idle chats', () => 
     assert.ok(rowTail(rows()[0]).nodes[0].key.startsWith('radar/chat/'));
 });
 
-test('smart collapse defaults on, forces servers open and keeps status or selected chats', async () => {
+test('smart collapse opens servers once and keeps status or selected chats', async () => {
     const idles = Array.from({ length: 6 }, (_, index) => ({
         id: 'idle' + index, title: 'Idle ' + index, serverId: 'wsl', directory: '/test',
         updated: 100 - index, status: 'idle',
@@ -855,8 +855,16 @@ test('smart collapse defaults on, forces servers open and keeps status or select
         'smart collapse is enabled by default');
     root();
     await connect();
-    assert.equal(srv().nodes[1].key, 'server-projects/wsl', 'smart collapse forces a stored closed server open');
-    assert.equal(serverToggle().onPress, undefined, 'servers cannot be collapsed while smart collapse is on');
+    assert.equal(srv().nodes[1].key, 'server-projects/wsl', 'smart collapse opens a stored closed server');
+    assert.equal(serverToggle().onPress instanceof Function, true, 'servers can be collapsed manually');
+    assert.ok(serverToggle().label.endsWith(strings['nav.collapse']));
+    serverToggle().onPress();
+    assert.equal(values.ordering.smartCollapsedServers.wsl, true);
+    assert.equal(srv().nodes[1].key, 'server-closed/wsl');
+    assert.ok(serverToggle().label.endsWith(strings['nav.expand']));
+    serverToggle().onPress();
+    assert.equal(values.ordering.smartCollapsedServers.wsl, undefined);
+    assert.equal(srv().nodes[1].key, 'server-projects/wsl');
     assert.ok(header().label.endsWith(strings['nav.expand']), 'projects start collapsed');
     assert.equal(header().nodes.length, 1, 'visible status rows replace the duplicate project badge');
     assert.deepEqual(rows().map(rowTitle), [
@@ -908,12 +916,62 @@ test('smart collapse defaults on, forces servers open and keeps status or select
     await root().nodes[0].nodes[1].onPress();
     assert.equal(values.ordering.smartCollapse, true);
     assert.deepEqual(values.ordering.smartExpanded, {}, 're-enabling collapses every project again');
+    assert.deepEqual(values.ordering.smartCollapsedServers, {}, 're-enabling opens every server again');
     assert.equal(srv().nodes[1].key, 'server-projects/wsl');
     assert.ok(header().label.endsWith(strings['nav.expand']));
     assert.deepEqual(rows().map(rowTitle), [
         'Waiting task', 'Busy task', 'Idle 0', 'Unread task', 'Error task',
     ]);
-    assert.equal(serverToggle().onPress, undefined);
+    assert.equal(serverToggle().onPress instanceof Function, true);
+});
+
+test('smart collapse shows recently changed idle chats within configured hours', async () => {
+    const now = 1_000_000_000_000;
+    const hour = 3_600_000;
+    const chats = [
+        { id: 'busy', title: 'Busy old', serverId: 'wsl', directory: '/test', updated: now - 50 * hour, status: 'busy', busy: true },
+        { id: 'selected', title: 'Selected old', serverId: 'wsl', directory: '/test', updated: now - 60 * hour, status: 'idle' },
+        { id: 'r5', title: 'Recent 5', serverId: 'wsl', directory: '/test', updated: now - 5 * hour, status: 'idle' },
+        { id: 'r8', title: 'Recent 8', serverId: 'wsl', directory: '/test', updated: now - 8 * hour, status: 'idle' },
+        { id: 'r20', title: 'Recent 20', serverId: 'wsl', directory: '/test', updated: now - 20 * hour, status: 'idle' },
+        { id: 'r40', title: 'Recent 40', serverId: 'wsl', directory: '/test', updated: now - 40 * hour, status: 'idle' },
+    ];
+    const values = {
+        folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
+        assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
+        collapsed: {},
+    };
+    const ui = createUi({ values, chats, now, routed: chats.find(chat => chat.id === 'selected') });
+    const root = () => ui.render();
+    const group = () => root().nodes[1].nodes[0].nodes[1].nodes[0];
+    const titles = () => group().nodes
+        .filter(node => node.key && node.key.startsWith('row/'))
+        .map(wrapper => wrapper.nodes[0].nodes[1].nodes[0].value)
+        .sort();
+    assert.equal(catalog(memory({}), () => 'id').settings().smartRecentHours, 24);
+    assert.deepEqual(titles(), ['Busy old', 'Recent 20', 'Recent 5', 'Recent 8', 'Selected old']);
+
+    ui.setMenu(null);
+    await root().nodes[0].nodes[1].onPress();
+    const recent = ui.menus.at(-1).items.find(item => item.id === 'recent-hours');
+    assert.equal(recent.title, strings['nav.recentChats']);
+    assert.equal(recent.detail, strings['nav.hours24']);
+    assert.deepEqual(recent.children.map(item => [item.title, item.checked]), [
+        [strings['nav.hours6'], false], [strings['nav.hours12'], false],
+        [strings['nav.hours24'], true], [strings['nav.hours48'], false],
+    ]);
+    const expected = {
+        6: ['Busy old', 'Recent 5', 'Selected old'],
+        12: ['Busy old', 'Recent 5', 'Recent 8', 'Selected old'],
+        48: ['Busy old', 'Recent 20', 'Recent 40', 'Recent 5', 'Recent 8', 'Selected old'],
+    };
+    for (const hours of [6, 12, 48]) {
+        ui.setMenu('recent/' + hours);
+        await root().nodes[0].nodes[1].onPress();
+        assert.equal(values.ordering.smartRecentHours, hours);
+        assert.deepEqual(titles(), expected[hours].sort());
+    }
+    assert.equal(catalog(memory(values), () => 'id').settings().smartRecentHours, 48);
 });
 
 test('marks refresh paints unread, clears viewed errors, and clears routed chats', async () => {

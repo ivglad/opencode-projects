@@ -381,6 +381,16 @@ module.exports = desktop.defineWindow(ctx => {
                 { id: 'sorting', title: text('sort'), children: sortRows },
                 { kind: 'separator' },
                 { id: 'smart-collapse', title: text('smartCollapse'), checked: order.smartCollapse },
+                {
+                    id: 'recent-hours',
+                    title: text('recentChats'),
+                    detail: text('hours' + order.smartRecentHours),
+                    children: [6, 12, 24, 48].map(hours => ({
+                        id: 'recent/' + hours,
+                        title: text('hours' + hours),
+                        checked: order.smartRecentHours === hours,
+                    })),
+                },
             ];
             const position = event && event.x != null ? { x: event.x, y: event.y } : { anchorKey: 'sorting' };
             const picked = await ctx.GetService('Menu').OpenAsync(Object.assign(position, {
@@ -388,6 +398,10 @@ module.exports = desktop.defineWindow(ctx => {
             }));
             if (picked === 'smart-collapse') {
                 data.setSmartCollapse(!order.smartCollapse);
+                return;
+            }
+            if (picked && picked.startsWith('recent/')) {
+                data.setRecentHours(Number(picked.slice(7)));
                 return;
             }
             if (picked) {
@@ -416,8 +430,14 @@ module.exports = desktop.defineWindow(ctx => {
         function collapsedRows(group) {
             if (!group.closed) return [];
             if (collapsedCache.has(group)) return collapsedCache.get(group);
+            const cutoff = order.smartRecentHours * 60 * 60 * 1000;
             const rows = order.smartCollapse
-                ? group.rows.filter(row => row.signal !== 'idle' || row.active)
+                ? group.rows.filter(row => {
+                    if (row.signal !== 'idle' || row.active) return true;
+                    const stamp = row.chat.updated || row.chat.created || 0;
+                    const age = now - stamp;
+                    return stamp > 0 && age >= 0 && age <= cutoff;
+                })
                 : group.rows.filter(row => row.signal === 'busy');
             collapsedCache.set(group, rows);
             return rows;
@@ -805,8 +825,7 @@ module.exports = desktop.defineWindow(ctx => {
         }
 
         function serverHeader(node) {
-            const locked = order.smartCollapse;
-            const label = locked ? node.name : node.name + ' · ' + text(node.closed ? 'expand' : 'collapse');
+            const label = node.name + ' · ' + text(node.closed ? 'expand' : 'collapse');
             const icon = serverHandle(node, ui.icon('server', {
                 key: 'server-icon/' + node.key, size: 16, color: 'text-faint', hoverGroupColor: 'text-strong',
             }));
@@ -818,13 +837,9 @@ module.exports = desktop.defineWindow(ctx => {
             if (node.closed && node.signal !== 'idle') {
                 header.push(indicator(node.signal, text(node.signal), 'server/' + node.key));
             }
-            const toggleProps = { direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight, gap: 8, pr: 8 };
-            if (!locked) {
-                toggleProps.role = 'button';
-                toggleProps.label = label;
-                toggleProps.onPress = bind(() => data.toggleServer(node));
-            }
-            const toggle = ui.frame(toggleProps, header);
+            const toggle = ui.frame({ direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight,
+                gap: 8, pr: 8, role: 'button', label, onPress: bind(() => data.toggleServer(node)),
+            }, header);
             const labelText = text('newProject') + ' · ' + node.name;
             const controls = [icon, toggle, ui.frame({ revealOnHover: true, pr: 4, shrink: false }, [
                 ui.iconButton({ key: 'new-project/' + node.key, icon: 'plus', variant: 'ghost', size: 'small',

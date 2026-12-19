@@ -25,7 +25,7 @@ Copy `plugin/` into `plugins/opencode-projects/` in the Desktop profile director
 
 Click a server or project name to collapse or expand it; click "Projects" to collapse the panel. The plus button in a server header creates a project in that server, and the plus in the Projects header uses the active server.
 
-**Smart collapse** is enabled by default in Settings: servers stay open, projects start collapsed, and each collapsed project shows chats with a status (working, waiting for permission or an answer, error, unread) plus the currently selected chat. Idle chats stay hidden. A project can still be expanded manually; toggling Smart collapse off and on collapses all projects again, while turning it off restores the normal tree. Reopening a project resets its chat page to six.
+**Smart collapse** is enabled by default in Settings: servers start open, projects start collapsed, and each collapsed project shows chats with a status (working, waiting for permission or an answer, error, unread), the currently selected chat, and idle chats changed within the configured **Recent chats** window (6, 12, 24, or 48 hours; 24 hours by default). Other idle chats stay hidden. Projects can be expanded manually and servers can be collapsed manually; toggling Smart collapse off and on opens all servers and collapses all projects again, while turning it off restores the normal tree. Reopening a project resets its chat page to six.
 
 Drag a server icon, folder icon, or chat handle to reorder items in Manual mode. Drop a chat on a project header to make it first. Cross-server moves are blocked; the chat context menu lists projects from the same server.
 
@@ -72,7 +72,7 @@ node --test test/sidebar.test.cjs
 
 Клик по названию сервера или проекта сворачивает и раскрывает его; клик по «Проекты» сворачивает панель. Кнопка «плюс» в заголовке сервера создаёт проект в этом сервере, а «плюс» в общем заголовке использует активный сервер.
 
-**Умное сворачивание** включено по умолчанию в «Настройках»: серверы остаются раскрытыми, проекты начинают свёрнутыми, а каждый свёрнутый проект показывает чаты со статусами (в работе, ожидает разрешения или ответа, ошибка, непрочитанный ответ) и выбранный сейчас чат. Обычные чаты скрыты. Проект можно раскрыть вручную; переключение «Умного сворачивания» выключить и включить снова сворачивает все проекты заново, а выключение возвращает обычное дерево. Повторное раскрытие проекта снова показывает первые шесть чатов.
+**Умное сворачивание** включено по умолчанию в «Настройках»: серверы начинают раскрытыми, проекты — свёрнутыми, а каждый свёрнутый проект показывает чаты со статусами (в работе, ожидает разрешения или ответа, ошибка, непрочитанный ответ), выбранный сейчас чат и обычные чаты, изменённые за выбранное окно **«Недавние чаты»** (6, 12, 24 или 48 часов; по умолчанию 24 часа). Остальные обычные чаты скрыты. Проекты можно раскрывать вручную, а серверы сворачивать вручную; переключение «Умного сворачивания» выключить и включить снова раскрывает все серверы и сворачивает все проекты заново, а выключение возвращает обычное дерево. Повторное раскрытие проекта снова показывает первые шесть чатов.
 
 В ручном режиме тяните иконку сервера, иконку папки или ручку чата, чтобы изменить порядок. Бросьте чат на заголовок проекта, чтобы поставить его первым. Перенос между серверами запрещён; контекстное меню чата показывает проекты его сервера.
 
