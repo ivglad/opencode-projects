@@ -65,8 +65,6 @@ function createUi(opts = {}) {
     const owners = [];
     const selects = [];
     const menuItems = [];
-    const popovers = {};
-    const popoverCalls = [];
     const slots = {};
     let now = opts.now || 0;
     let routed = opts.routed ?? null;
@@ -130,12 +128,6 @@ function createUi(opts = {}) {
                 return typeof menuAnswer === 'function' ? menuAnswer(spec) : menuAnswer;
             },
         },
-        Popover: {
-            Open: spec => popoverCalls.push({ kind: 'open', spec }),
-            Toggle: spec => popoverCalls.push({ kind: 'toggle', spec }),
-            Close: () => popoverCalls.push({ kind: 'close' }),
-            IsOpen: () => false,
-        },
         Toast: { Error: (...args) => errors.push(args) },
         Server: {
             EncodeUri: encodeURIComponent,
@@ -160,7 +152,6 @@ function createUi(opts = {}) {
         AddSlot: value => { slots[value.id] = value; },
         AddCommand() {},
         AddMenuItem: value => { menuItems.push(value); },
-        AddPopover: value => { popovers[value.id] = value; },
     };
     const ui = new Proxy({}, {
         get: (_, kind) => (a, b) => ['text', 'icon'].includes(kind)
@@ -174,7 +165,6 @@ function createUi(opts = {}) {
         setTimeoutStub, clearTimeoutStub);
     return {
         values, chats, services, requests, errors, opened, menus, timers, owners, selects, menuItems, slots,
-        popovers, popoverCalls,
         render: () => slots.navigator.render({ Handler: fn => fn }),
         renderHeader: props => slots['project-picker'].render({ Handler: fn => fn }, props),
         advance, settle,
@@ -199,12 +189,6 @@ function boxes(node, fill) {
         for (const child of current.nodes || []) walk(child);
     })(node);
     return found;
-}
-
-function popoverView(ui, id, props = {}) {
-    const spec = ui.popovers[id];
-    assert.ok(spec, 'missing popover ' + id);
-    return spec.render({ Handler: fn => fn }, props);
 }
 
 function findUi(node, predicate) {
@@ -521,52 +505,43 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(root().nodes[0].nodes[1].label, strings['nav.settings']);
     assert.equal(tree().gap, 10, 'servers use the native section spacing');
 
-    const chooseSort = (kind, mode) => {
-        const options = popoverView(ui, 'settings-sort', { data: { kind } });
-        const radio = options.nodes.find(node => node.key === 'sort-' + kind + '-' + mode);
-        assert.ok(radio, 'missing sorting choice ' + kind + '/' + mode);
-        radio.onChange();
-    };
-    const sort = id => {
-        const [kind, mode] = id.split('/');
-        chooseSort(kind, mode);
-    };
-    // Settings popover holds the nested sorting popovers and built-in controls.
+    const sort = async id => { ui.setMenu(id); await root().nodes[0].nodes[1].onPress(); };
+    // Native settings menu holds nested sorting, Smart collapse and Active chats rows.
+    ui.setMenu(null);
     await root().nodes[0].nodes[1].onPress();
-    assert.deepEqual(ui.popoverCalls.at(-1), {
-        kind: 'toggle',
-        spec: { id: 'settings', anchorKey: 'sorting', triggerKey: 'sorting', side: 'right', align: 'start', gap: 4 },
-    });
-    assert.equal(ui.popovers.settings.title, strings['nav.settings']);
-    assert.equal(ui.popovers.settings.width, 280);
-    const settingsView = popoverView(ui, 'settings');
-    const sortingRow = findUi(settingsView, node => node.key === 'sorting-row');
-    assert.deepEqual([sortingRow.kind, sortingRow.text, sortingRow.icon, sortingRow.popover],
-        ['flyoutRow', strings['nav.sort'], 'sliders', 'settings-sorting']);
-    const smartSwitch = findUi(settingsView, node => node.key === 'smart-collapse-switch');
-    assert.deepEqual([smartSwitch.kind, smartSwitch.checked, smartSwitch.label, smartSwitch.help],
-        ['switch', false, strings['nav.smartCollapse'], strings['nav.smartCollapseHelp']]);
-    const smartRow = findUi(settingsView, node => node.kind === 'settingsRow' && node.id === 'smart-collapse');
-    assert.deepEqual([smartRow.title, smartRow.help], [strings['nav.smartCollapse'], strings['nav.smartCollapseHelp']]);
-    const activeSelect = findUi(settingsView, node => node.key === 'active-chats-select');
-    assert.deepEqual([activeSelect.kind, activeSelect.value, activeSelect.label, activeSelect.help],
-        ['select', '24', strings['nav.activeChats'], strings['nav.activeChatsHelp']]);
-    assert.deepEqual(activeSelect.options.map(option => option.value), ['6', '12', '24', '48', '72']);
-    const activeRow = findUi(settingsView, node => node.kind === 'settingsRow' && node.id === 'active-chats');
-    assert.deepEqual([activeRow.title, activeRow.help], [strings['nav.activeChats'], strings['nav.activeChatsHelp']]);
-    const sortingPanel = popoverView(ui, 'settings-sorting');
-    assert.deepEqual(sortingPanel.nodes.map(item => [item.text, item.detail, item.popover, item.props.kind]), [
-        [strings['nav.sort.servers'], strings['nav.sort.manual'], 'settings-sort', 'servers'],
-        [strings['nav.sort.projects'], strings['nav.sort.manual'], 'settings-sort', 'projects'],
-        [strings['nav.sort.chats'], strings['nav.sort.updated'], 'settings-sort', 'chats'],
+    const settingsMenu = ui.menus.at(-1);
+    assert.equal(settingsMenu.label, strings['nav.settings']);
+    assert.equal(settingsMenu.items[0].id, 'sorting');
+    assert.equal(settingsMenu.items[0].title, strings['nav.sort']);
+    const sortingMenu = settingsMenu.items[0].children;
+    assert.deepEqual(sortingMenu.map(item => [item.title, item.detail]), [
+        [strings['nav.sort.servers'], strings['nav.sort.manual']],
+        [strings['nav.sort.projects'], strings['nav.sort.manual']],
+        [strings['nav.sort.chats'], strings['nav.sort.updated']],
     ]);
-    const serverOptions = popoverView(ui, 'settings-sort', { data: { kind: 'servers' } });
-    assert.deepEqual(serverOptions.nodes.map(item => [item.text, item.checked]), [
+    assert.equal(settingsMenu.items[1].kind, 'separator');
+    const smartMenu = settingsMenu.items[2];
+    assert.deepEqual([smartMenu.id, smartMenu.title, smartMenu.detail],
+        ['smart-menu', strings['nav.smartCollapse'], strings['nav.off']]);
+    assert.deepEqual(smartMenu.children[0], {
+        id: 'smart-collapse', title: strings['nav.enabled'], checked: false,
+    });
+    assert.equal(smartMenu.children[1].kind, 'separator');
+    const activeMenu = smartMenu.children[2];
+    assert.deepEqual([activeMenu.id, activeMenu.title, activeMenu.detail],
+        ['recent-hours', strings['nav.activeChats'], strings['nav.hours24']]);
+    assert.deepEqual(activeMenu.children.map(item => [item.title, item.checked]), [
+        [strings['nav.hours6'], false], [strings['nav.hours12'], false],
+        [strings['nav.hours24'], true], [strings['nav.hours48'], false], [strings['nav.hours72'], false],
+    ]);
+    assert.deepEqual(sortingMenu[0].children.map(item => [item.title, item.checked]), [
         [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
     ]);
-    chooseSort('servers', 'updated');
+    ui.setMenu('servers/updated');
+    await root().nodes[0].nodes[1].onPress();
     assert.equal(values.ordering.servers, 'updated');
-    chooseSort('servers', 'manual');
+    ui.setMenu('servers/manual');
+    await root().nodes[0].nodes[1].onPress();
     assert.equal(values.ordering.servers, 'manual');
     const canDrag = node => !!(node.kind === 'dragItem' || node.cursor === 'grab' || node.onDrag || node.onPointerDown || node.nodes?.some(canDrag));
     assert.equal(canDrag(row(0)), false, 'updated chats must have no drag handle');
@@ -950,14 +925,14 @@ test('smart collapse opens servers once and keeps status or selected chats', asy
     header().onPress();
     assert.equal(values.ordering.smartExpanded.a, true);
 
-    // Reopening the option through the settings switch skips toggling; verify
-    // disabling restores stored server collapse and enabling resets expansions.
-    const smartSwitch = findUi(popoverView(ui, 'settings'), node => node.key === 'smart-collapse-switch');
-    smartSwitch.onChange({ checked: false });
+    // Reopening the nested option restores collapsed servers and resets expansions.
+    ui.setMenu('smart-collapse');
+    await root().nodes[0].nodes[1].onPress();
     assert.equal(values.ordering.smartCollapse, false);
     assert.equal(srv().nodes[1].key, 'server-closed/wsl', 'disabling restores stored server collapse');
     assert.equal(serverToggle().onPress instanceof Function, true);
-    smartSwitch.onChange({ checked: true });
+    ui.setMenu('smart-collapse');
+    await root().nodes[0].nodes[1].onPress();
     assert.equal(values.ordering.smartCollapse, true);
     assert.deepEqual(values.ordering.smartExpanded, {}, 're-enabling collapses every project again');
     assert.deepEqual(values.ordering.smartCollapsedServers, {}, 're-enabling opens every server again');
@@ -996,12 +971,16 @@ test('smart collapse shows recently changed idle chats within configured hours',
     assert.equal(catalog(memory({}), () => 'id').settings().smartRecentHours, 24);
     assert.deepEqual(titles(), ['Busy old', 'Recent 20', 'Recent 5', 'Recent 8', 'Selected old']);
 
-    const activeSelect = findUi(popoverView(ui, 'settings'), node => node.key === 'active-chats-select');
-    assert.equal(activeSelect.value, '24');
-    assert.deepEqual(activeSelect.options.map(option => [option.value, option.label]), [
-        ['6', strings['nav.hours6']], ['12', strings['nav.hours12']],
-        ['24', strings['nav.hours24']], ['48', strings['nav.hours48']],
-        ['72', strings['nav.hours72']],
+    ui.setMenu(null);
+    await root().nodes[0].nodes[1].onPress();
+    const smartMenu = ui.menus.at(-1).items.find(item => item.id === 'smart-menu');
+    assert.equal(smartMenu.detail, strings['nav.on']);
+    const activeMenu = smartMenu.children.find(item => item.id === 'recent-hours');
+    assert.equal(activeMenu.title, strings['nav.activeChats']);
+    assert.equal(activeMenu.detail, strings['nav.hours24']);
+    assert.deepEqual(activeMenu.children.map(item => [item.title, item.checked]), [
+        [strings['nav.hours6'], false], [strings['nav.hours12'], false],
+        [strings['nav.hours24'], true], [strings['nav.hours48'], false], [strings['nav.hours72'], false],
     ]);
     const expected = {
         6: ['Busy old', 'Recent 5', 'Selected old'],
@@ -1011,7 +990,8 @@ test('smart collapse shows recently changed idle chats within configured hours',
         72: ['Busy old', 'Recent 20', 'Recent 40', 'Recent 5', 'Recent 60', 'Recent 8', 'Selected old'],
     };
     for (const hours of [6, 12, 24, 48, 72]) {
-        activeSelect.onChange({ value: String(hours) });
+        ui.setMenu('recent/' + hours);
+        await root().nodes[0].nodes[1].onPress();
         assert.equal(values.ordering.smartRecentHours, hours);
         assert.deepEqual(titles(), expected[hours].sort());
     }
