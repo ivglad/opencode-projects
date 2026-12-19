@@ -5,6 +5,7 @@
   "nav.noServer": "No active server",
   "nav.createFailed": "The server did not return a new chat ID",
   "nav.sort": "Sort",
+  "nav.settings": "Settings",
   "nav.sortServers": "Server sorting",
   "nav.sortProjects": "Project sorting",
   "nav.sortChats": "Chat sorting",

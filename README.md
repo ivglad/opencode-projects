@@ -24,11 +24,11 @@ Copy `plugin/` into `plugins/opencode-projects/` in the Desktop profile director
 
 Click a server or project name to collapse or expand it; click "Projects" to collapse the panel. The plus button in a server header creates a project in that server, and the plus in the Projects header uses the active server.
 
-**Smart collapse** is enabled by default in the sliders menu: servers stay open, projects start collapsed, and each collapsed project shows chats with a status (working, waiting for permission or an answer, error, unread) plus the currently selected chat. Idle chats stay hidden. A project can still be expanded manually; toggling Smart collapse off and on collapses all projects again, while turning it off restores the normal tree. Reopening a project resets its chat page to six.
+**Smart collapse** is enabled by default in Settings: servers stay open, projects start collapsed, and each collapsed project shows chats with a status (working, waiting for permission or an answer, error, unread) plus the currently selected chat. Idle chats stay hidden. A project can still be expanded manually; toggling Smart collapse off and on collapses all projects again, while turning it off restores the normal tree. Reopening a project resets its chat page to six.
 
 Drag a server icon, folder icon, or chat handle to reorder items in Manual mode. Drop a chat on a project header to make it first. Cross-server moves are blocked; the chat context menu lists projects from the same server.
 
-The sliders button or right-click on the Projects heading opens Server, Project, and Chat sorting. A project's context menu sets Chat sorting for that project. Recent mode hides drag handles and sorts by activity, treating chats that are still working as the freshest even before their saved timestamp advances; Manual mode keeps the chosen order.
+The sliders button or right-click on the Projects heading opens **Settings**. Its **Sorting** submenu contains Server sorting, Project sorting, and Chat sorting, each with Manual and Recent choices. A project's context menu sets Chat sorting for that project. Recent mode hides drag handles and sorts by activity, treating chats that are still working as the freshest even before their saved timestamp advances; Manual mode keeps the chosen order.
 
 Right-click a session in the native sidebar, tab strip, Home, or session header and choose Move to project or Remove from project. The project chip in the session header opens the same picker and shows Unassigned when the chat has no project. Assigned chats get their project name as a badge in native session lists.
 
@@ -66,11 +66,11 @@ node --test test/sidebar.test.cjs
 
 Клик по названию сервера или проекта сворачивает и раскрывает его; клик по «Проекты» сворачивает панель. Кнопка «плюс» в заголовке сервера создаёт проект в этом сервере, а «плюс» в общем заголовке использует активный сервер.
 
-**Умное сворачивание** включено по умолчанию в меню с ползунками: серверы остаются раскрытыми, проекты начинают свёрнутыми, а каждый свёрнутый проект показывает чаты со статусами (в работе, ожидает разрешения или ответа, ошибка, непрочитанный ответ) и выбранный сейчас чат. Обычные чаты скрыты. Проект можно раскрыть вручную; переключение «Умного сворачивания» выключить и включить снова сворачивает все проекты заново, а выключение возвращает обычное дерево. Повторное раскрытие проекта снова показывает первые шесть чатов.
+**Умное сворачивание** включено по умолчанию в «Настройках»: серверы остаются раскрытыми, проекты начинают свёрнутыми, а каждый свёрнутый проект показывает чаты со статусами (в работе, ожидает разрешения или ответа, ошибка, непрочитанный ответ) и выбранный сейчас чат. Обычные чаты скрыты. Проект можно раскрыть вручную; переключение «Умного сворачивания» выключить и включить снова сворачивает все проекты заново, а выключение возвращает обычное дерево. Повторное раскрытие проекта снова показывает первые шесть чатов.
 
 В ручном режиме тяните иконку сервера, иконку папки или ручку чата, чтобы изменить порядок. Бросьте чат на заголовок проекта, чтобы поставить его первым. Перенос между серверами запрещён; контекстное меню чата показывает проекты его сервера.
 
-Кнопка с ползунками или правый клик по заголовку «Проекты» открывает сортировку серверов, проектов и чатов. Контекстное меню проекта задаёт сортировку его чатов. В режиме «Недавние» ручки скрыты, порядок идёт по активности: работающие чаты считаются самыми свежими, даже пока их сохранённая отметка времени не обновилась. В ручном режиме сохраняется выбранный порядок.
+Кнопка с ползунками или правый клик по заголовку «Проекты» открывает **Настройки**. В подменю **Сортировка** находятся сортировка серверов, проектов и чатов, у каждой есть режимы «Вручную» и «Недавние». Контекстное меню проекта задаёт сортировку его чатов. В режиме «Недавние» ручки скрыты, порядок идёт по активности: работающие чаты считаются самыми свежими, даже пока их сохранённая отметка времени не обновилась. В ручном режиме сохраняется выбранный порядок.
 
 В нативной боковой панели, полосе вкладок, на Home или в заголовке сессии откройте контекстное меню чата и выберите «Переместить в проект» или «Убрать из проекта». Название проекта в заголовке сессии открывает тот же выбор; для чата без проекта показывается «Без проекта». У чатов из проектов в нативных списках сессий появляется бейдж с названием проекта.
 

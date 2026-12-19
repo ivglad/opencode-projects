@@ -446,6 +446,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(serverRow().nodes[1].gap, 8);
     assert.equal(srv().nodes[1].pl, 0, 'projects align with server separators');
     assert.equal(root().nodes[0].nodes[1].icon, 'sliders');
+    assert.equal(root().nodes[0].nodes[1].label, strings['nav.settings']);
     assert.equal(tree().gap, 10, 'servers use the native section spacing');
 
     const sort = async id => { ui.setMenu(id); await root().nodes[0].nodes[1].onPress(); };
@@ -453,17 +454,21 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     ui.setMenu(null);
     await root().nodes[0].nodes[1].onPress();
     const settingsMenu = ui.menus.at(-1);
-    assert.deepEqual(settingsMenu.items.slice(0, 3).map(item => [item.title, item.detail]), [
+    assert.equal(settingsMenu.label, strings['nav.settings']);
+    assert.equal(settingsMenu.items[0].id, 'sorting');
+    assert.equal(settingsMenu.items[0].title, strings['nav.sort']);
+    const sortingMenu = settingsMenu.items[0].children;
+    assert.deepEqual(sortingMenu.map(item => [item.title, item.detail]), [
         [strings['nav.sortServers'], strings['nav.sort.manual']],
         [strings['nav.sortProjects'], strings['nav.sort.manual']],
         [strings['nav.sortChats'], strings['nav.sort.updated']],
     ]);
-    assert.equal(settingsMenu.items[3].kind, 'separator');
+    assert.equal(settingsMenu.items[1].kind, 'separator');
     assert.deepEqual(
-        [settingsMenu.items[4].id, settingsMenu.items[4].title, settingsMenu.items[4].checked],
+        [settingsMenu.items[2].id, settingsMenu.items[2].title, settingsMenu.items[2].checked],
         ['smart-collapse', strings['nav.smartCollapse'], false],
     );
-    assert.deepEqual(settingsMenu.items[0].children.map(item => [item.title, item.checked]), [
+    assert.deepEqual(sortingMenu[0].children.map(item => [item.title, item.checked]), [
         [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
     ]);
     ui.setMenu('servers/updated');
@@ -984,6 +989,38 @@ test('native session menu, header picker and project badges stay in sync', async
     assert.deepEqual(values.folders.at(-1), { id: 'test-id', name: 'Beta', serverId: 'wsl' });
     assert.equal(values.assignments[address(chats[1])], 'test-id');
     assert.deepEqual(ui.owners.at(-1), ['two', { badge: 'Beta' }]);
+});
+
+test('hidden busy chats behind the chat page do not keep the loader timer running', () => {
+    const chats = Array.from({ length: 8 }, (_, i) => ({
+        id: 'h' + i, title: 'Chat ' + i, serverId: 'wsl', directory: '/test', updated: 100 - i, status: 'idle',
+    }));
+    chats[7].busy = true;
+    chats[7].status = 'busy';
+    const values = {
+        folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
+        assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
+        collapsed: {},
+        ordering: {
+            smartCollapse: false,
+            modes: { a: 'manual' },
+            lists: { a: chats.map(chat => address(chat)) },
+        },
+    };
+    const ui = createUi({ values, chats });
+    const group = () => ui.render().nodes[1].nodes[0].nodes[1].nodes[0];
+    const spinning = () => [...ui.timers.values()].some(entry => entry.at === ui.now + 125);
+    ui.render();
+    assert.equal(spinning(), false, 'busy row beyond the six-chat page must not drive the spinner');
+    const more = group().nodes.find(node => node.key === 'more/a');
+    more.onPress();
+    ui.render();
+    assert.equal(spinning(), true, 'loading the page with the busy row starts the spinner');
+    chats[7].busy = false;
+    chats[7].status = 'idle';
+    ui.fireSessions();
+    ui.render();
+    assert.equal(spinning(), false);
 });
 
 test('multiple loaders share one phase with unique keys and keep ticking', () => {

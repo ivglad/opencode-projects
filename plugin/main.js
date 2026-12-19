@@ -321,13 +321,13 @@ module.exports = desktop.defineWindow(ctx => {
         const reduced = app.ReducedMotion();
         paintPhase = reduced ? 0.62 : (((now - spinStart) / 1000) / radar.loopSeconds) % 1;
         const title = text('projects');
-        const serverList = serversService && typeof serversService.List === 'function'
-            ? (serversService.List() || []).map(server => ({
-                key: normalize(server.key), name: server.name || server.label || server.key,
-            })) : [];
         // Animation-only frames keep the cached session snapshot; state changes
         // increment the main redraw signal and rebuild it.
         if (!snapshot || snapshot.version !== version) {
+            const serverList = serversService && typeof serversService.List === 'function'
+                ? (serversService.List() || []).map(server => ({
+                    key: normalize(server.key), name: server.name || server.label || server.key,
+                })) : [];
             const activeSessions = sessions.List({ server: '*' }) || [];
             const chats = activeSessions.length ? activeSessions : sessions.List() || [];
             snapshot = {
@@ -337,6 +337,7 @@ module.exports = desktop.defineWindow(ctx => {
             };
         }
         const { servers, order } = snapshot;
+        const collapsedCache = new Map();
 
         let busyVisible = false;
         for (const node of servers) {
@@ -345,7 +346,7 @@ module.exports = desktop.defineWindow(ctx => {
                 continue;
             }
             for (const group of node.projects) {
-                if (group.rows.some(row => row.signal === 'busy')) busyVisible = true;
+                if (groupHasVisibleBusy(group)) busyVisible = true;
             }
         }
         ensureSpinner(busyVisible && !minimized);
@@ -375,14 +376,14 @@ module.exports = desktop.defineWindow(ctx => {
                 detail: text('sort.' + order[kind]),
                 children: choices(kind, order[kind]),
             }));
-            sortRows.push({ kind: 'separator' }, {
-                id: 'smart-collapse',
-                title: text('smartCollapse'),
-                checked: order.smartCollapse,
-            });
+            const settingsRows = [
+                { id: 'sorting', title: text('sort'), children: sortRows },
+                { kind: 'separator' },
+                { id: 'smart-collapse', title: text('smartCollapse'), checked: order.smartCollapse },
+            ];
             const position = event && event.x != null ? { x: event.x, y: event.y } : { anchorKey: 'sorting' };
             const picked = await ctx.GetService('Menu').OpenAsync(Object.assign(position, {
-                label: text('sort'), items: sortRows,
+                label: text('settings'), items: settingsRows,
             }));
             if (picked === 'smart-collapse') {
                 data.setSmartCollapse(!order.smartCollapse);
@@ -400,7 +401,7 @@ module.exports = desktop.defineWindow(ctx => {
                 ui.text(title, { size: 13, weight: 530, lineHeight: 16, color: 'text-muted' }),
             ]),
             ui.iconButton({ key: 'sorting', icon: 'sliders', variant: 'ghost', size: 'small',
-                label: text('sort'), help: text('sort'), onPress: bind(() => sorting()) }),
+                label: text('settings'), help: text('settings'), onPress: bind(() => sorting()) }),
             ui.iconButton({ key: 'new-project', icon: 'plus', variant: 'ghost', size: 'small', label: text('create'),
                 onPress: bind(() => { minimized = false; redraw(); menu.create(activeServerKey()); }) }),
         ]);
@@ -412,10 +413,13 @@ module.exports = desktop.defineWindow(ctx => {
         }
 
         function collapsedRows(group) {
-            if (order.smartCollapse) {
-                return group.rows.filter(row => row.signal !== 'idle' || row.active);
-            }
-            return group.rows.filter(row => row.signal === 'busy');
+            if (!group.closed) return [];
+            if (collapsedCache.has(group)) return collapsedCache.get(group);
+            const rows = order.smartCollapse
+                ? group.rows.filter(row => row.signal !== 'idle' || row.active)
+                : group.rows.filter(row => row.signal === 'busy');
+            collapsedCache.set(group, rows);
+            return rows;
         }
 
         function groupBodyHeight(group) {
@@ -423,6 +427,15 @@ module.exports = desktop.defineWindow(ctx => {
             if (!group.rows.length) return rowHeight;
             const shown = shownCount(group);
             return (shown + (shown < group.rows.length ? 1 : 0)) * rowHeight;
+        }
+
+        function groupHasVisibleBusy(group) {
+            if (group.closed) return collapsedRows(group).some(row => row.signal === 'busy');
+            const shown = shownCount(group);
+            for (let i = 0; i < shown; i++) {
+                if (group.rows[i].signal === 'busy') return true;
+            }
+            return false;
         }
 
         // Geometry of the visible tree: server header, then each open

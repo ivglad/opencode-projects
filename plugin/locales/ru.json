@@ -5,6 +5,7 @@
   "nav.noServer": "Нет активного сервера",
   "nav.createFailed": "Сервер не вернул идентификатор нового чата",
   "nav.sort": "Сортировка",
+  "nav.settings": "Настройки",
   "nav.sortServers": "Сортировка серверов",
   "nav.sortProjects": "Сортировка проектов",
   "nav.sortChats": "Сортировка чатов",
