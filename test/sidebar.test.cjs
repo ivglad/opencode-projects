@@ -65,6 +65,8 @@ function createUi(opts = {}) {
     const owners = [];
     const selects = [];
     const menuItems = [];
+    const popovers = {};
+    const popoverCalls = [];
     const slots = {};
     let now = opts.now || 0;
     let routed = opts.routed ?? null;
@@ -128,6 +130,12 @@ function createUi(opts = {}) {
                 return typeof menuAnswer === 'function' ? menuAnswer(spec) : menuAnswer;
             },
         },
+        Popover: {
+            Open: spec => popoverCalls.push({ kind: 'open', spec }),
+            Toggle: spec => popoverCalls.push({ kind: 'toggle', spec }),
+            Close: () => popoverCalls.push({ kind: 'close' }),
+            IsOpen: () => false,
+        },
         Toast: { Error: (...args) => errors.push(args) },
         Server: {
             EncodeUri: encodeURIComponent,
@@ -152,11 +160,12 @@ function createUi(opts = {}) {
         AddSlot: value => { slots[value.id] = value; },
         AddCommand() {},
         AddMenuItem: value => { menuItems.push(value); },
+        AddPopover: value => { popovers[value.id] = value; },
     };
     const ui = new Proxy({}, {
         get: (_, kind) => (a, b) => ['text', 'icon'].includes(kind)
             ? { kind, value: a, ...b }
-            : { kind, ...a, nodes: b || [] },
+            : { kind, ...a, nodes: Array.isArray(b) ? b : b ? [b] : [] },
     });
     const load = new Function('module', 'require', 'setTimeout', 'clearTimeout',
         fs.readFileSync(__dirname + '/../plugin/main.js', 'utf8'));
@@ -165,6 +174,7 @@ function createUi(opts = {}) {
         setTimeoutStub, clearTimeoutStub);
     return {
         values, chats, services, requests, errors, opened, menus, timers, owners, selects, menuItems, slots,
+        popovers, popoverCalls,
         render: () => slots.navigator.render({ Handler: fn => fn }),
         renderHeader: props => slots['project-picker'].render({ Handler: fn => fn }, props),
         advance, settle,
@@ -189,6 +199,22 @@ function boxes(node, fill) {
         for (const child of current.nodes || []) walk(child);
     })(node);
     return found;
+}
+
+function popoverView(ui, id, props = {}) {
+    const spec = ui.popovers[id];
+    assert.ok(spec, 'missing popover ' + id);
+    return spec.render({ Handler: fn => fn }, props);
+}
+
+function findUi(node, predicate) {
+    if (!node) return null;
+    if (predicate(node)) return node;
+    for (const child of node.nodes || []) {
+        const found = findUi(child, predicate);
+        if (found) return found;
+    }
+    return null;
 }
 
 function projectsOf(ui, serverKey) {
@@ -495,33 +521,52 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(root().nodes[0].nodes[1].label, strings['nav.settings']);
     assert.equal(tree().gap, 10, 'servers use the native section spacing');
 
-    const sort = async id => { ui.setMenu(id); await root().nodes[0].nodes[1].onPress(); };
-    // Localized submenu rows expose the current value for each sortable level.
-    ui.setMenu(null);
+    const chooseSort = (kind, mode) => {
+        const options = popoverView(ui, 'settings-sort', { data: { kind } });
+        const radio = options.nodes.find(node => node.key === 'sort-' + kind + '-' + mode);
+        assert.ok(radio, 'missing sorting choice ' + kind + '/' + mode);
+        radio.onChange();
+    };
+    const sort = id => {
+        const [kind, mode] = id.split('/');
+        chooseSort(kind, mode);
+    };
+    // Settings popover holds the nested sorting popovers and built-in controls.
     await root().nodes[0].nodes[1].onPress();
-    const settingsMenu = ui.menus.at(-1);
-    assert.equal(settingsMenu.label, strings['nav.settings']);
-    assert.equal(settingsMenu.items[0].id, 'sorting');
-    assert.equal(settingsMenu.items[0].title, strings['nav.sort']);
-    const sortingMenu = settingsMenu.items[0].children;
-    assert.deepEqual(sortingMenu.map(item => [item.title, item.detail]), [
-        [strings['nav.sort.servers'], strings['nav.sort.manual']],
-        [strings['nav.sort.projects'], strings['nav.sort.manual']],
-        [strings['nav.sort.chats'], strings['nav.sort.updated']],
+    assert.deepEqual(ui.popoverCalls.at(-1), {
+        kind: 'toggle',
+        spec: { id: 'settings', anchorKey: 'sorting', triggerKey: 'sorting', side: 'right', align: 'start', gap: 4 },
+    });
+    assert.equal(ui.popovers.settings.title, strings['nav.settings']);
+    assert.equal(ui.popovers.settings.width, 280);
+    const settingsView = popoverView(ui, 'settings');
+    const sortingRow = findUi(settingsView, node => node.key === 'sorting-row');
+    assert.deepEqual([sortingRow.kind, sortingRow.text, sortingRow.icon, sortingRow.popover],
+        ['flyoutRow', strings['nav.sort'], 'sliders', 'settings-sorting']);
+    const smartSwitch = findUi(settingsView, node => node.key === 'smart-collapse-switch');
+    assert.deepEqual([smartSwitch.kind, smartSwitch.checked, smartSwitch.label, smartSwitch.help],
+        ['switch', false, strings['nav.smartCollapse'], strings['nav.smartCollapseHelp']]);
+    const smartRow = findUi(settingsView, node => node.kind === 'settingsRow' && node.id === 'smart-collapse');
+    assert.deepEqual([smartRow.title, smartRow.help], [strings['nav.smartCollapse'], strings['nav.smartCollapseHelp']]);
+    const activeSelect = findUi(settingsView, node => node.key === 'active-chats-select');
+    assert.deepEqual([activeSelect.kind, activeSelect.value, activeSelect.label, activeSelect.help],
+        ['select', '24', strings['nav.activeChats'], strings['nav.activeChatsHelp']]);
+    assert.deepEqual(activeSelect.options.map(option => option.value), ['6', '12', '24', '48', '72']);
+    const activeRow = findUi(settingsView, node => node.kind === 'settingsRow' && node.id === 'active-chats');
+    assert.deepEqual([activeRow.title, activeRow.help], [strings['nav.activeChats'], strings['nav.activeChatsHelp']]);
+    const sortingPanel = popoverView(ui, 'settings-sorting');
+    assert.deepEqual(sortingPanel.nodes.map(item => [item.text, item.detail, item.popover, item.props.kind]), [
+        [strings['nav.sort.servers'], strings['nav.sort.manual'], 'settings-sort', 'servers'],
+        [strings['nav.sort.projects'], strings['nav.sort.manual'], 'settings-sort', 'projects'],
+        [strings['nav.sort.chats'], strings['nav.sort.updated'], 'settings-sort', 'chats'],
     ]);
-    assert.equal(settingsMenu.items[1].kind, 'separator');
-    assert.deepEqual(
-        [settingsMenu.items[2].id, settingsMenu.items[2].title, settingsMenu.items[2].checked],
-        ['smart-collapse', strings['nav.smartCollapse'], false],
-    );
-    assert.deepEqual(sortingMenu[0].children.map(item => [item.title, item.checked]), [
+    const serverOptions = popoverView(ui, 'settings-sort', { data: { kind: 'servers' } });
+    assert.deepEqual(serverOptions.nodes.map(item => [item.text, item.checked]), [
         [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
     ]);
-    ui.setMenu('servers/updated');
-    await root().nodes[0].nodes[1].onPress();
+    chooseSort('servers', 'updated');
     assert.equal(values.ordering.servers, 'updated');
-    ui.setMenu('servers/manual');
-    await root().nodes[0].nodes[1].onPress();
+    chooseSort('servers', 'manual');
     assert.equal(values.ordering.servers, 'manual');
     const canDrag = node => !!(node.kind === 'dragItem' || node.cursor === 'grab' || node.onDrag || node.onPointerDown || node.nodes?.some(canDrag));
     assert.equal(canDrag(row(0)), false, 'updated chats must have no drag handle');
@@ -839,7 +884,7 @@ test('smart collapse opens servers once and keeps status or selected chats', asy
         servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }],
         serverRequest: async () => ({
             ok: true,
-            json: { data: [{ id: 'unread', outcome: 'succeeded', time: { idle: 10, viewed: 5 } }] },
+            json: { data: [{ id: 'unread', outcome: 'succeeded', time: { idle: 5, viewed: 1 } }] },
         }),
     });
     const root = () => ui.render();
@@ -905,15 +950,14 @@ test('smart collapse opens servers once and keeps status or selected chats', asy
     header().onPress();
     assert.equal(values.ordering.smartExpanded.a, true);
 
-    // Reopening the option through the settings menu restores collapsed servers
-    // and resets manual expansions on the next enable.
-    ui.setMenu('smart-collapse');
-    await root().nodes[0].nodes[1].onPress();
+    // Reopening the option through the settings switch skips toggling; verify
+    // disabling restores stored server collapse and enabling resets expansions.
+    const smartSwitch = findUi(popoverView(ui, 'settings'), node => node.key === 'smart-collapse-switch');
+    smartSwitch.onChange({ checked: false });
     assert.equal(values.ordering.smartCollapse, false);
     assert.equal(srv().nodes[1].key, 'server-closed/wsl', 'disabling restores stored server collapse');
     assert.equal(serverToggle().onPress instanceof Function, true);
-    ui.setMenu('smart-collapse');
-    await root().nodes[0].nodes[1].onPress();
+    smartSwitch.onChange({ checked: true });
     assert.equal(values.ordering.smartCollapse, true);
     assert.deepEqual(values.ordering.smartExpanded, {}, 're-enabling collapses every project again');
     assert.deepEqual(values.ordering.smartCollapsedServers, {}, 're-enabling opens every server again');
@@ -935,6 +979,7 @@ test('smart collapse shows recently changed idle chats within configured hours',
         { id: 'r8', title: 'Recent 8', serverId: 'wsl', directory: '/test', updated: now - 8 * hour, status: 'idle' },
         { id: 'r20', title: 'Recent 20', serverId: 'wsl', directory: '/test', updated: now - 20 * hour, status: 'idle' },
         { id: 'r40', title: 'Recent 40', serverId: 'wsl', directory: '/test', updated: now - 40 * hour, status: 'idle' },
+        { id: 'r60', title: 'Recent 60', serverId: 'wsl', directory: '/test', updated: now - 60 * hour, status: 'idle' },
     ];
     const values = {
         folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
@@ -951,27 +996,114 @@ test('smart collapse shows recently changed idle chats within configured hours',
     assert.equal(catalog(memory({}), () => 'id').settings().smartRecentHours, 24);
     assert.deepEqual(titles(), ['Busy old', 'Recent 20', 'Recent 5', 'Recent 8', 'Selected old']);
 
-    ui.setMenu(null);
-    await root().nodes[0].nodes[1].onPress();
-    const recent = ui.menus.at(-1).items.find(item => item.id === 'recent-hours');
-    assert.equal(recent.title, strings['nav.recentChats']);
-    assert.equal(recent.detail, strings['nav.hours24']);
-    assert.deepEqual(recent.children.map(item => [item.title, item.checked]), [
-        [strings['nav.hours6'], false], [strings['nav.hours12'], false],
-        [strings['nav.hours24'], true], [strings['nav.hours48'], false],
+    const activeSelect = findUi(popoverView(ui, 'settings'), node => node.key === 'active-chats-select');
+    assert.equal(activeSelect.value, '24');
+    assert.deepEqual(activeSelect.options.map(option => [option.value, option.label]), [
+        ['6', strings['nav.hours6']], ['12', strings['nav.hours12']],
+        ['24', strings['nav.hours24']], ['48', strings['nav.hours48']],
+        ['72', strings['nav.hours72']],
     ]);
     const expected = {
         6: ['Busy old', 'Recent 5', 'Selected old'],
         12: ['Busy old', 'Recent 5', 'Recent 8', 'Selected old'],
+        24: ['Busy old', 'Recent 20', 'Recent 5', 'Recent 8', 'Selected old'],
         48: ['Busy old', 'Recent 20', 'Recent 40', 'Recent 5', 'Recent 8', 'Selected old'],
+        72: ['Busy old', 'Recent 20', 'Recent 40', 'Recent 5', 'Recent 60', 'Recent 8', 'Selected old'],
     };
-    for (const hours of [6, 12, 48]) {
-        ui.setMenu('recent/' + hours);
-        await root().nodes[0].nodes[1].onPress();
+    for (const hours of [6, 12, 24, 48, 72]) {
+        activeSelect.onChange({ value: String(hours) });
         assert.equal(values.ordering.smartRecentHours, hours);
         assert.deepEqual(titles(), expected[hours].sort());
     }
-    assert.equal(catalog(memory(values), () => 'id').settings().smartRecentHours, 48);
+    assert.equal(catalog(memory(values), () => 'id').settings().smartRecentHours, 72);
+});
+
+test('pinned chats use the standard pin action and never collapse', async () => {
+    const now = 1_000_000_000_000;
+    const hour = 3_600_000;
+    const chats = [
+        { id: 'busy', title: 'Busy', serverId: 'wsl', directory: '/test', updated: now - 50 * hour, status: 'busy', busy: true },
+        { id: 'normal', title: 'Recent normal', serverId: 'wsl', directory: '/test', updated: now - hour, status: 'idle' },
+        { id: 'pinned', title: 'Pinned old', serverId: 'wsl', directory: '/test', updated: now - 240 * hour, status: 'idle' },
+    ];
+    const values = {
+        folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
+        assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
+        collapsed: {},
+    };
+    const ui = createUi({ values, chats, now });
+    const root = () => ui.render();
+    const group = () => root().nodes[1].nodes[0].nodes[1].nodes[0];
+    const header = () => group().nodes[0].nodes[0].nodes[1];
+    const wrappers = () => group().nodes.filter(node => node.key && node.key.startsWith('row/'));
+    const titles = () => wrappers().map(wrapper => wrapper.nodes[0].nodes[1].nodes[0].value);
+    assert.deepEqual(titles(), ['Busy', 'Recent normal'], 'old idle chat is hidden before pinning');
+
+    header().onPress();
+    let wrapper = wrappers().find(node => node.nodes[0].nodes[1].nodes[0].value === 'Pinned old');
+    assert.ok(wrapper);
+    assert.equal(findUi(wrapper, node => node.kind === 'icon' && node.value === 'pin'), null);
+    ui.setMenu(null);
+    await wrapper.nodes[0].onContextMenu({});
+    let pinItem = ui.menus.at(-1).items.find(item => item.id === 'pin');
+    assert.deepEqual([pinItem.title, pinItem.icon, pinItem.checked], [strings['nav.pin'], 'pin', false]);
+    ui.setMenu('pin');
+    await wrapper.nodes[0].onContextMenu({});
+    assert.equal(values.pinned[address(chats[2])], true);
+
+    header().onPress();
+    assert.deepEqual(titles(), ['Pinned old', 'Busy', 'Recent normal'],
+        'pinned chat stays visible and sorts before all other collapsed rows');
+    wrapper = wrappers()[0];
+    const pinIcon = findUi(wrapper, node => node.kind === 'icon' && node.value === 'pin');
+    assert.ok(pinIcon, 'pinned row uses the standard pin icon');
+    assert.equal(pinIcon.size, 12);
+    ui.setMenu(null);
+    await wrapper.nodes[0].onContextMenu({});
+    pinItem = ui.menus.at(-1).items.find(item => item.id === 'pin');
+    assert.deepEqual([pinItem.title, pinItem.icon, pinItem.checked], [strings['nav.unpin'], 'pin', true]);
+    ui.setMenu('pin');
+    await wrapper.nodes[0].onContextMenu({});
+    assert.equal(values.pinned[address(chats[2])], undefined);
+    assert.deepEqual(titles(), ['Busy', 'Recent normal']);
+});
+
+test('recent sorting uses last idle completion instead of a moved updated time', async () => {
+    const now = 1_000_000_000_000;
+    const hour = 3_600_000;
+    const chats = [
+        { id: 'moved', title: 'Moved later', serverId: 'wsl', directory: '/test', updated: now - 10 * 60000, status: 'idle' },
+        { id: 'finished', title: 'Finished later', serverId: 'wsl', directory: '/test', updated: now - hour, status: 'idle' },
+    ];
+    const values = {
+        folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
+        assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
+        collapsed: {},
+        ordering: { smartCollapse: false },
+    };
+    const ui = createUi({
+        values, chats, now,
+        servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }],
+        serverRequest: async () => ({
+            ok: true,
+            json: { data: [
+                { id: 'moved', outcome: 'succeeded', time: { idle: now - 6 * hour, viewed: now - 6 * hour } },
+                { id: 'finished', outcome: 'succeeded', time: { idle: now - hour, viewed: now - hour } },
+            ] },
+        }),
+    });
+    const root = () => ui.render();
+    const group = () => root().nodes[1].nodes[0].nodes[1].nodes[0];
+    const lines = () => group().nodes
+        .filter(node => node.key && node.key.startsWith('row/'))
+        .map(wrapper => wrapper.nodes[0].nodes[1]);
+    assert.deepEqual(lines().map(line => line.nodes[0].value), ['Moved later', 'Finished later']);
+    await ui.advance(0);
+    await ui.settle();
+    assert.deepEqual(lines().map(line => line.nodes[0].value), ['Finished later', 'Moved later'],
+        'completion time from time.idle wins over a later move timestamp');
+    assert.deepEqual(lines().map(line => line.nodes[1].value), ['1h', '6h'],
+        'displayed ages use the same completion timestamp');
 });
 
 test('marks refresh paints unread, clears viewed errors, and clears routed chats', async () => {

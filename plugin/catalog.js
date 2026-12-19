@@ -17,7 +17,7 @@ function hostOfKey(key) {
 }
 
 const inbox = '__unassigned';
-const recentHoursOptions = [6, 12, 24, 48];
+const recentHoursOptions = [6, 12, 24, 48, 72];
 const priority = { idle: 0, busy: 1, unread: 2, error: 3, 'waiting-question': 4, 'waiting-permission': 5 };
 
 function inboxScope(serverKey) {
@@ -33,10 +33,11 @@ function activity(chat, mark) {
 }
 
 // Host Session.updated mirrors server time_updated, which advances at step
-// completion as well as other session events, so finished chats sort by
-// their finish/update time and working chats are boosted separately.
+// completion as well as other session events (for example moves and renames).
+// Prefer the server's last idle/completion timestamp when available; fall back
+// to updated/created until the marks refresh receives it.
 function timestamp(row) {
-    return row.chat.updated || row.chat.created || 0;
+    return row.activity || row.chat.updated || row.chat.created || 0;
 }
 
 // A working chat changes continuously, while its persisted `updated` timestamp
@@ -66,7 +67,7 @@ function ownerOf(folder, links) {
 
 // Build the sidebar hierarchy: servers -> projects -> chats, plus a hidden-unless-used
 // Unassigned group at the bottom of each server.
-function sections(projects, links, collapsed, chats, current, inboxTitle, order, marks, listedServers) {
+function sections(projects, links, collapsed, chats, current, inboxTitle, order, marks, listedServers, activityMap, pins) {
     const servers = [];
     const serverMap = Object.create(null);
     const smart = order.smartCollapse === true;
@@ -160,7 +161,10 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
         const mark = isSelected ? 'read' : marks && marks[key];
         const signal = activity(chat, mark);
         if (priority[signal] > priority[target.signal]) target.signal = signal;
-        const row = { chat, key, signal, unread: !isSelected && mark === 'unread', active: isSelected };
+        const override = activityMap && Object.prototype.hasOwnProperty.call(activityMap, key) ? activityMap[key] : null;
+        const row = { chat, key, signal, unread: !isSelected && mark === 'unread', active: isSelected,
+            pinned: !!(pins && pins[key]),
+            activity: typeof override === 'number' && override > 0 ? override : null };
         if (working(row)) target.active = true;
         target.updated = Math.max(target.updated, timestamp(row));
         target.rows.push(row);
@@ -171,7 +175,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
         const saved = order.lists[group.scope] || [];
         if (group.mode === 'manual') saved.forEach((key, index) => { positions[key] = index; });
         const rank = item => positions[item.key] == null ? saved.length : positions[item.key];
-        group.rows.sort((a, b) => rank(a) - rank(b) || recentOrder(a, b));
+        group.rows.sort((a, b) => Number(b.pinned) - Number(a.pinned) || rank(a) - rank(b) || recentOrder(a, b));
     }
 
     for (const server of servers) {
@@ -183,7 +187,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
             const saved = order.lists[inboxGroup.scope] || [];
             if (inboxGroup.mode === 'manual') saved.forEach((key, index) => { positions[key] = index; });
             const rank = item => positions[item.key] == null ? saved.length : positions[item.key];
-            inboxGroup.rows.sort((a, b) => rank(a) - rank(b) || recentOrder(a, b));
+            inboxGroup.rows.sort((a, b) => Number(b.pinned) - Number(a.pinned) || rank(a) - rank(b) || recentOrder(a, b));
             if (!inboxGroup.rows.length) inboxGroup = null;
         }
         if (order.projects === 'updated') {
@@ -240,6 +244,7 @@ function catalog(store, uuid) {
     const closed = store.Value('collapsed', {});
     const setup = store.Value('setup', '');
     const ordering = store.Value('ordering', {});
+    const pinnedStore = store.Value('pinned', {});
     function settings() {
         const value = ordering.Get() || {};
         return {
@@ -493,6 +498,14 @@ function catalog(store, uuid) {
         ordering.Set(order);
     }
 
+    function togglePin(key) {
+        if (!key) return;
+        const next = Object.assign({}, pinnedStore.Get() || {});
+        if (next[key]) delete next[key];
+        else next[key] = true;
+        pinnedStore.Set(next);
+    }
+
     function initialize(seed) {
         if (!seed || !seed.id || !seed.name) return;
         const stamp = JSON.stringify([address(seed), seed.name]);
@@ -647,16 +660,18 @@ function catalog(store, uuid) {
         openServer,
         setSmartCollapse,
         setRecentHours,
+        togglePin,
         initialize,
         migrate,
         sort,
         moveServer,
         settings,
         drop,
-        read: (chats, current, title, marks, servers) =>
-            sections(all(), links(), closed.Get() || {}, chats, current, title, settings(), marks, servers),
+        read: (chats, current, title, marks, servers, activityMap) =>
+            sections(all(), links(), closed.Get() || {}, chats, current, title, settings(), marks, servers,
+                activityMap, pinnedStore.Get() || {}),
         watch: callback => {
-            for (const value of [projects, membership, closed, ordering]) value.Changed.Connect(callback);
+            for (const value of [projects, membership, closed, ordering, pinnedStore]) value.Changed.Connect(callback);
         },
     };
 }

@@ -301,13 +301,15 @@ module.exports = function actions(ctx, data, text) {
         const destinations = data.projectsFor(server)
             .map(project => ({ id: 'to/' + project.id, title: project.name, icon: 'folder', checked: project.id === parent }));
         destinations.push(divider, option('add', text('create'), 'plus'));
+        const pinItem = { id: 'pin', title: text(row.pinned ? 'unpin' : 'pin'), icon: 'pin', checked: !!row.pinned };
         const items = [option('open', text('open')), option('title', text('rename')), option('export', text('export')),
-            divider, { id: 'move', title: text('move'), icon: 'folder', children: destinations }];
+            pinItem, divider, { id: 'move', title: text('move'), icon: 'folder', children: destinations }];
         if (parent !== inbox) items.push(option('detach', text('detach')));
         items.push(divider, option('archive', text('archive')), { id: 'erase', title: text('erase'), danger: true });
         const id = await choose(event, row.chat.title || text('untitled'), items);
         if (!id) return;
         if (id === 'open') return visit(row.chat);
+        if (id === 'pin') return data.togglePin(row.key);
         if (id === 'detach') return data.place(row.key, inbox);
         if (id.startsWith('to/')) {
             const targetId = id.slice(3);

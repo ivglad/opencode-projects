@@ -20,3 +20,6 @@ name = "setup"
 
 [[stores]]
 name = "ordering"
+
+[[stores]]
+name = "pinned"
