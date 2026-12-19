@@ -450,14 +450,19 @@ module.exports = desktop.defineWindow(ctx => {
             if (!group.closed) return [];
             if (collapsedCache.has(group)) return collapsedCache.get(group);
             const cutoff = order.smartRecentHours * 60 * 60 * 1000;
-            const rows = order.smartCollapse
-                ? group.rows.filter(row => {
-                    if (row.pinned || row.signal !== 'idle' || row.active) return true;
-                    const stamp = row.activity || row.chat.updated || row.chat.created || 0;
-                    const age = now - stamp;
-                    return stamp > 0 && age >= 0 && age <= cutoff;
-                })
-                : group.rows.filter(row => row.pinned || row.signal === 'busy');
+            let rows;
+            if (order.smartCollapse) {
+                rows = group.fullClosed
+                    ? group.rows.filter(row => row.pinned)
+                    : group.rows.filter(row => {
+                        if (row.pinned || row.signal !== 'idle' || row.active) return true;
+                        const stamp = row.activity || row.chat.updated || row.chat.created || 0;
+                        const age = now - stamp;
+                        return stamp > 0 && age >= 0 && age <= cutoff;
+                    });
+            } else {
+                rows = group.rows.filter(row => row.pinned || row.signal === 'busy');
+            }
             collapsedCache.set(group, rows);
             return rows;
         }
@@ -794,7 +799,7 @@ module.exports = desktop.defineWindow(ctx => {
             }))];
             let headerSignal = group.signal;
             if (closed && visible && visible.length &&
-                (order.smartCollapse || group.signal === 'busy')) {
+                ((order.smartCollapse && !group.fullClosed) || (!order.smartCollapse && group.signal === 'busy'))) {
                 headerSignal = 'idle';
             }
             if (closed && headerSignal !== 'idle') {

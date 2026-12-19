@@ -72,7 +72,8 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
     const serverMap = Object.create(null);
     const smart = order.smartCollapse === true;
     const opened = smart && order.smartExpanded || {};
-    const smartClosed = smart && order.smartCollapsedServers || {};
+    const smartServersClosed = smart && order.smartCollapsedServers || {};
+    const smartProjectsClosed = smart && order.smartClosed || {};
 
     function addServer(key, name) {
         const serverKey = normalize(key);
@@ -85,7 +86,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
                 signal: 'idle',
                 active: false,
                 updated: 0,
-                closed: smart ? smartClosed[serverKey] === true : collapsed['server:' + serverKey] === true,
+                closed: smart ? smartServersClosed[serverKey] === true : collapsed['server:' + serverKey] === true,
             };
             serverMap[serverKey] = node;
             servers.push(node);
@@ -108,6 +109,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
         const serverKey = ownerOf(project, links);
         const server = addServer(serverKey);
         const scope = project.id;
+        const closed = smart ? !opened[scope] : !!collapsed[project.id];
         const group = {
             project: Object.assign({}, project, { serverId: serverKey }),
             serverKey,
@@ -117,7 +119,8 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
             active: false,
             updated: 0,
             mode: modeFor(order, scope),
-            closed: smart ? !opened[project.id] : !!collapsed[project.id],
+            closed,
+            fullClosed: smart && closed && smartProjectsClosed[scope] === true,
         };
         projectGroups[project.id] = group;
         server.projects.push(group);
@@ -126,6 +129,11 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
     function ensureInbox(server) {
         const scope = inboxScope(server.key);
         if (!server.inboxGroup) {
+            const closed = smart
+                ? !opened[scope]
+                : Object.prototype.hasOwnProperty.call(collapsed, scope)
+                    ? !!collapsed[scope]
+                    : collapsed[inbox] !== false;
             server.inboxGroup = {
                 project: { id: inbox, name: inboxTitle, serverId: server.key },
                 serverKey: server.key,
@@ -135,11 +143,8 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
                 active: false,
                 updated: 0,
                 mode: modeFor(order, scope),
-                closed: smart
-                    ? !opened[scope]
-                    : Object.prototype.hasOwnProperty.call(collapsed, scope)
-                        ? !!collapsed[scope]
-                        : collapsed[inbox] !== false,
+                closed,
+                fullClosed: smart && closed && smartProjectsClosed[scope] === true,
                 inbox: true,
             };
         }
@@ -256,6 +261,7 @@ function catalog(store, uuid) {
             lists: Object.assign({}, value.lists),
             smartCollapse: value.smartCollapse !== false,
             smartExpanded: Object.assign({}, value.smartExpanded),
+            smartClosed: Object.assign({}, value.smartClosed),
             smartCollapsedServers: Object.assign({}, value.smartCollapsedServers),
             smartRecentHours: recentHoursOptions.includes(Number(value.smartRecentHours))
                 ? Number(value.smartRecentHours) : 24,
@@ -418,6 +424,7 @@ function catalog(store, uuid) {
         delete order.lists[id];
         if (order.modes) delete order.modes[id];
         if (order.smartExpanded) delete order.smartExpanded[id];
+        if (order.smartClosed) delete order.smartClosed[id];
         ordering.Set(order);
         const next = Object.assign({}, links());
         for (const key of Object.keys(next)) if (next[key] === id) delete next[key];
@@ -433,9 +440,16 @@ function catalog(store, uuid) {
         const order = settings();
         if (order.smartCollapse) {
             const expanded = Object.assign({}, order.smartExpanded);
-            if (group.closed) expanded[key] = true;
-            else delete expanded[key];
+            const closed = Object.assign({}, order.smartClosed);
+            if (group.closed) {
+                expanded[key] = true;
+                delete closed[key];
+            } else {
+                delete expanded[key];
+                closed[key] = true;
+            }
             order.smartExpanded = expanded;
+            order.smartClosed = closed;
             ordering.Set(order);
             return;
         }
@@ -484,6 +498,7 @@ function catalog(store, uuid) {
         order.smartCollapse = next;
         if (next) {
             order.smartExpanded = {};
+            order.smartClosed = {};
             order.smartCollapsedServers = {};
         }
         ordering.Set(order);

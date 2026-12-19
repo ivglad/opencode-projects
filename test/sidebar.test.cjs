@@ -910,22 +910,14 @@ test('smart collapse opens servers once and keeps status or selected chats', asy
 
     header().onPress();
     assert.equal(values.ordering.smartExpanded.a, undefined);
+    assert.equal(values.ordering.smartClosed.a, true, 'manual collapse is remembered');
     assert.ok(header().label.endsWith(strings['nav.expand']));
-    assert.deepEqual(rows().map(rowTitle), [
-        'Waiting task', 'Busy task', 'Selected idle', 'Unread task', 'Error task',
-    ]);
+    assert.deepEqual(rows().map(rowTitle), [],
+        'manual collapse hides every chat except pinned ones');
+    assert.equal(header().nodes.length, 2, 'fully collapsed project keeps its status badge');
+    assert.equal(header().nodes.at(-1).fill, 'status-warning');
 
-    // Selecting another idle chat replaces the previous selected row.
-    const idleNew = chats.find(chat => chat.id === 'idle0');
-    ui.setRouted(idleNew);
-    ui.fireRouted(idleNew);
-    assert.deepEqual(rows().map(rowTitle), [
-        'Waiting task', 'Busy task', 'Idle 0', 'Unread task', 'Error task',
-    ]);
-    header().onPress();
-    assert.equal(values.ordering.smartExpanded.a, true);
-
-    // Reopening the nested option restores collapsed servers and resets expansions.
+    // Toggling the nested option resets manual expansion and collapse states.
     ui.setMenu('smart-collapse');
     await root().nodes[0].nodes[1].onPress();
     assert.equal(values.ordering.smartCollapse, false);
@@ -935,12 +927,26 @@ test('smart collapse opens servers once and keeps status or selected chats', asy
     await root().nodes[0].nodes[1].onPress();
     assert.equal(values.ordering.smartCollapse, true);
     assert.deepEqual(values.ordering.smartExpanded, {}, 're-enabling collapses every project again');
+    assert.deepEqual(values.ordering.smartClosed, {}, 're-enabling resets manual project collapse');
     assert.deepEqual(values.ordering.smartCollapsedServers, {}, 're-enabling opens every server again');
     assert.equal(srv().nodes[1].key, 'server-projects/wsl');
     assert.ok(header().label.endsWith(strings['nav.expand']));
     assert.deepEqual(rows().map(rowTitle), [
+        'Waiting task', 'Busy task', 'Selected idle', 'Unread task', 'Error task',
+    ]);
+
+    // Selecting another idle chat replaces the previous selected row in smart view.
+    const idleNew = chats.find(chat => chat.id === 'idle0');
+    ui.setRouted(idleNew);
+    ui.fireRouted(idleNew);
+    assert.deepEqual(rows().map(rowTitle), [
         'Waiting task', 'Busy task', 'Idle 0', 'Unread task', 'Error task',
     ]);
+    header().onPress();
+    assert.equal(values.ordering.smartExpanded.a, true);
+    header().onPress();
+    assert.equal(values.ordering.smartClosed.a, true);
+    assert.deepEqual(rows().map(rowTitle), [], 'manual collapse also hides the selected idle chat');
     assert.equal(serverToggle().onPress instanceof Function, true);
 });
 
@@ -1032,8 +1038,9 @@ test('pinned chats use the standard pin action and never collapse', async () => 
     assert.equal(values.pinned[address(chats[2])], true);
 
     header().onPress();
-    assert.deepEqual(titles(), ['Pinned old', 'Busy', 'Recent normal'],
-        'pinned chat stays visible and sorts before all other collapsed rows');
+    assert.equal(values.ordering.smartClosed.a, true);
+    assert.deepEqual(titles(), ['Pinned old'],
+        'manual collapse hides every chat except pinned ones');
     wrapper = wrappers()[0];
     const pinIcon = findUi(wrapper, node => node.kind === 'icon' && node.value === 'pin');
     assert.ok(pinIcon, 'pinned row uses the standard pin icon');
@@ -1045,7 +1052,14 @@ test('pinned chats use the standard pin action and never collapse', async () => 
     ui.setMenu('pin');
     await wrapper.nodes[0].onContextMenu({});
     assert.equal(values.pinned[address(chats[2])], undefined);
-    assert.deepEqual(titles(), ['Busy', 'Recent normal']);
+    assert.deepEqual(titles(), [], 'unpinned chat disappears from manually collapsed project');
+
+    ui.setMenu('smart-collapse');
+    await root().nodes[0].nodes[1].onPress();
+    ui.setMenu('smart-collapse');
+    await root().nodes[0].nodes[1].onPress();
+    assert.deepEqual(values.ordering.smartClosed, {}, 'toggling resets manual collapse');
+    assert.deepEqual(titles(), ['Busy', 'Recent normal'], 'smart view returns after reset');
 });
 
 test('recent sorting uses last idle completion instead of a moved updated time', async () => {
