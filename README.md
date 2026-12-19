@@ -28,7 +28,7 @@ Collapsing a project hides idle chats, but any chat still working stays visible 
 
 Drag a server icon, folder icon, or chat handle to reorder items in Manual mode. Drop a chat on a project header to make it first. Cross-server moves are blocked; the chat context menu lists projects from the same server.
 
-The sliders button or right-click on the Projects heading opens Server, Project, and Chat sorting. A project's context menu sets Chat sorting for that project. Recent mode hides drag handles and sorts by activity; Manual mode keeps the chosen order.
+The sliders button or right-click on the Projects heading opens Server, Project, and Chat sorting. A project's context menu sets Chat sorting for that project. Recent mode hides drag handles and sorts by activity, treating chats that are still working as the freshest even before their saved timestamp advances; Manual mode keeps the chosen order.
 
 Right-click a session in the native sidebar, tab strip, Home, or session header and choose Move to project or Remove from project. The project chip in the session header opens the same picker and shows Unassigned when the chat has no project. Assigned chats get their project name as a badge in native session lists.
 
@@ -70,7 +70,7 @@ node --test test/sidebar.test.cjs
 
 В ручном режиме тяните иконку сервера, иконку папки или ручку чата, чтобы изменить порядок. Бросьте чат на заголовок проекта, чтобы поставить его первым. Перенос между серверами запрещён; контекстное меню чата показывает проекты его сервера.
 
-Кнопка с ползунками или правый клик по заголовку «Проекты» открывает сортировку серверов, проектов и чатов. Контекстное меню проекта задаёт сортировку его чатов. В режиме «Недавние» ручки скрыты, порядок идёт по активности; в ручном режиме сохраняется выбранный порядок.
+Кнопка с ползунками или правый клик по заголовку «Проекты» открывает сортировку серверов, проектов и чатов. Контекстное меню проекта задаёт сортировку его чатов. В режиме «Недавние» ручки скрыты, порядок идёт по активности: работающие чаты считаются самыми свежими, даже пока их сохранённая отметка времени не обновилась. В ручном режиме сохраняется выбранный порядок.
 
 В нативной боковой панели, полосе вкладок, на Home или в заголовке сессии откройте контекстное меню чата и выберите «Переместить в проект» или «Убрать из проекта». Название проекта в заголовке сессии открывает тот же выбор; для чата без проекта показывается «Без проекта». У чатов из проектов в нативных списках сессий появляется бейдж с названием проекта.
 

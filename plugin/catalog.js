@@ -35,6 +35,17 @@ function timestamp(row) {
     return row.chat.updated || row.chat.created || 0;
 }
 
+// A working chat changes continuously, while its persisted `updated` timestamp
+// only advances on step boundaries. Treat it as the freshest row in Recent sort.
+function working(row) {
+    const signal = row.signal;
+    return signal === 'busy' || signal === 'waiting-question' || signal === 'waiting-permission';
+}
+
+function recentOrder(a, b) {
+    return Number(working(b)) - Number(working(a)) || timestamp(b) - timestamp(a);
+}
+
 function modeFor(order, scope) {
     return order.modes && order.modes[scope] || order.chats || 'updated';
 }
@@ -64,6 +75,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
                 name: name || serverKey,
                 projects: [],
                 signal: 'idle',
+                active: false,
                 updated: 0,
                 closed: collapsed['server:' + serverKey] === true,
             };
@@ -94,6 +106,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
             scope,
             rows: [],
             signal: 'idle',
+            active: false,
             updated: 0,
             mode: modeFor(order, scope),
             closed: !!collapsed[project.id],
@@ -111,6 +124,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
                 scope,
                 rows: [],
                 signal: 'idle',
+                active: false,
                 updated: 0,
                 mode: modeFor(order, scope),
                 closed: Object.prototype.hasOwnProperty.call(collapsed, scope)
@@ -138,6 +152,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
         const signal = activity(chat, mark);
         if (priority[signal] > priority[target.signal]) target.signal = signal;
         const row = { chat, key, signal, unread: !isSelected && mark === 'unread', active: isSelected };
+        if (working(row)) target.active = true;
         target.updated = Math.max(target.updated, timestamp(row));
         target.rows.push(row);
     }
@@ -147,7 +162,7 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
         const saved = order.lists[group.scope] || [];
         if (group.mode === 'manual') saved.forEach((key, index) => { positions[key] = index; });
         const rank = item => positions[item.key] == null ? saved.length : positions[item.key];
-        group.rows.sort((a, b) => rank(a) - rank(b) || timestamp(b) - timestamp(a));
+        group.rows.sort((a, b) => rank(a) - rank(b) || recentOrder(a, b));
     }
 
     for (const server of servers) {
@@ -159,27 +174,31 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
             const saved = order.lists[inboxGroup.scope] || [];
             if (inboxGroup.mode === 'manual') saved.forEach((key, index) => { positions[key] = index; });
             const rank = item => positions[item.key] == null ? saved.length : positions[item.key];
-            inboxGroup.rows.sort((a, b) => rank(a) - rank(b) || timestamp(b) - timestamp(a));
+            inboxGroup.rows.sort((a, b) => rank(a) - rank(b) || recentOrder(a, b));
             if (!inboxGroup.rows.length) inboxGroup = null;
         }
         if (order.projects === 'updated') {
-            regular.sort((a, b) => b.updated - a.updated);
+            regular.sort((a, b) => Number(b.active) - Number(a.active) || b.updated - a.updated);
         }
         const groups = regular.concat(inboxGroup ? [inboxGroup] : []);
         let signal = 'idle';
+        let active = false;
         let updated = 0;
         for (const group of groups) {
             if (priority[group.signal] > priority[signal]) signal = group.signal;
+            if (group.active) active = true;
             updated = Math.max(updated, group.updated);
         }
         server.projects = groups;
         server.signal = signal;
+        server.active = active;
         server.updated = updated;
     }
 
     const indexed = servers.map((node, index) => ({ node, index }));
     if (order.servers === 'updated') {
-        indexed.sort((a, b) => b.node.updated - a.node.updated || a.index - b.index);
+        indexed.sort((a, b) => Number(b.node.active) - Number(a.node.active) ||
+            b.node.updated - a.node.updated || a.index - b.index);
     } else if (Array.isArray(order.serverOrder) && order.serverOrder.length) {
         const positions = Object.create(null);
         order.serverOrder.forEach((key, index) => { positions[key] = index; });

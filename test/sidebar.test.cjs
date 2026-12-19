@@ -371,6 +371,40 @@ test('unread chats use accent status and viewed failures clear', () => {
     assert.equal(failedUnread.signal, 'error');
 });
 
+test('recent chats treat working chats as freshest across rows, projects and servers', () => {
+    const chats = [
+        { id: 'finish-new', serverId: 'wsl', updated: 800, status: 'idle' },
+        { id: 'active-old', serverId: 'wsl', updated: 100, status: 'busy', busy: true },
+        { id: 'waiting', serverId: 'wsl', updated: 50, status: 'waiting-permission', busy: true },
+        { id: 'active-mid', serverId: 'wsl', updated: 150, status: 'busy', busy: true },
+        { id: 'finish-old', serverId: 'wsl', updated: 300, status: 'idle' },
+        { id: 'beta-new', serverId: 'wsl', updated: 900, status: 'idle' },
+        { id: 'local-newest', serverId: 'local', updated: 1000, status: 'idle' },
+    ];
+    const values = {
+        folders: [
+            { id: 'b', name: 'Beta', serverId: 'wsl' },
+            { id: 'a', name: 'Alpha', serverId: 'wsl' },
+            { id: 'c', name: 'Local', serverId: 'local' },
+        ],
+        assignments: Object.fromEntries(chats.map(chat => [
+            address(chat), chat.id === 'local-newest' ? 'c' : chat.id === 'beta-new' ? 'b' : 'a',
+        ])),
+        collapsed: {},
+        ordering: { servers: 'updated', projects: 'updated', chats: 'updated' },
+    };
+    const db = catalog(memory(values), () => 'new');
+    const tree = db.read(chats, null, 'Other', {}, []);
+    assert.deepEqual(tree.map(server => server.key), ['wsl', 'local'],
+        'server with a working chat stays above a newer idle server');
+    assert.deepEqual(tree[0].projects.map(group => group.project.id), ['a', 'b'],
+        'project with a working chat stays above a newer idle project');
+    const group = tree[0].projects[0];
+    assert.deepEqual(group.rows.map(row => row.chat.id), [
+        'active-mid', 'active-old', 'waiting', 'finish-new', 'finish-old',
+    ], 'working chats sort first by their last known timestamp, then finished chats');
+});
+
 test('sidebar hierarchy, styles, single-line statuses, drag and server actions', async () => {
     const chats = Array.from({ length: 13 }, (_, i) => ({
         id: 'c' + i, title: 'Topic ' + i, directory: '/test', serverId: 'wsl',
