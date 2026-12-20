@@ -60,6 +60,7 @@ function createUi(opts = {}) {
     const chats = opts.chats || [];
     const requests = [];
     const errors = [];
+    const toasts = [];
     const opened = [];
     const menus = [];
     const owners = [];
@@ -128,7 +129,11 @@ function createUi(opts = {}) {
                 return typeof menuAnswer === 'function' ? menuAnswer(spec) : menuAnswer;
             },
         },
-        Toast: { Error: (...args) => errors.push(args) },
+        Toast: {
+            Error: (...args) => errors.push(args),
+            Show: spec => { toasts.push(spec); return { Dismiss: () => { toasts.push('dismissed'); } }; },
+            Success: (...args) => toasts.push(args),
+        },
         Server: {
             EncodeUri: encodeURIComponent,
             RequestAsync: async (...args) => {
@@ -164,7 +169,7 @@ function createUi(opts = {}) {
         : k === '@opencode/ui' ? ui : k === './local' ? null : require('../plugin/' + k),
         setTimeoutStub, clearTimeoutStub);
     return {
-        values, chats, services, requests, errors, opened, menus, timers, owners, selects, menuItems, slots,
+        values, chats, services, requests, errors, opened, menus, timers, owners, selects, menuItems, slots, toasts,
         render: () => slots.navigator.render({ Handler: fn => fn }),
         renderHeader: props => slots['project-picker'].render({ Handler: fn => fn }, props),
         advance, settle,
@@ -339,6 +344,8 @@ test('per-folder sorting, project drag rules, server scoping and hidden empty in
     db.sort('chats', 'manual', tree(), 'a');
     assert.equal(modeFor(db.settings(), 'a'), 'manual');
     assert.equal(modeFor(db.settings(), 'b'), 'updated');
+    db.drop(tree(), 'chat:' + z, 'a', null, 'inside', 'wsl');
+    assert.equal(values.assignments[z], 'b', 'recently sorted source cannot be dragged');
     assert.deepEqual(rows('a'), [y, x]);
     chats.find(chat => chat.id === 'x').updated = 5;
     assert.deepEqual(rows('a'), [y, x]);
@@ -350,10 +357,11 @@ test('per-folder sorting, project drag rules, server scoping and hidden empty in
     db.place(y, 'l');
     assert.equal(values.assignments[y], 'a');
     db.drop(tree(), 'chat:' + y, 'b', null, 'after', 'wsl');
-    assert.deepEqual(rows('a'), [x]);
-    assert.deepEqual(rows('b'), [z, y, w]);
+    assert.deepEqual(rows('a'), [x, y]);
+    assert.deepEqual(rows('b'), [z, w]);
 
     db.sort('chats', 'manual', tree(), 'b');
+    db.drop(tree(), 'chat:' + y, 'b', w, 'after', 'wsl');
     db.drop(tree(), 'chat:' + w, 'b', z, 'before', 'wsl');
     assert.deepEqual(rows('b'), [w, z, y]);
 
@@ -485,9 +493,9 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     const row = i => rowWrapper(i).nodes[0];
     const moreNode = () => group().nodes.find(node => node.key && node.key.startsWith('more/'));
     const title = i => row(i).nodes[1].nodes[0];
-    const tail = i => row(i).nodes[1].nodes[1];
+    const tail = i => row(i).nodes[2].nodes[0];
     const header = () => group().nodes[0].nodes[0].nodes[1];
-    const statusWrap = i => row(i).nodes[1].nodes.find(node => node.key && node.key.startsWith('status/'));
+    const statusWrap = i => row(i).nodes[2].nodes.find(node => node.key && node.key.startsWith('status/'));
 
     assert.equal(rowWrappers().length, 6);
     assert.equal(moreNode().nodes[0].value, strings['nav.loadMore']);
@@ -559,6 +567,11 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(tail(0).color, 'text-muted');
     assert.equal(tail(1).color, 'text-faint');
     assert.equal(tail(0).tabular, true);
+    row(0).onHover({ entered: true });
+    assert.equal(tail(0).icon, 'pin');
+    assert.equal(tail(0).value, undefined);
+    row(0).onHover({ entered: false });
+    assert.equal(tail(0).value, 'now');
 
     chats[1].busy = true;
     for (const [status, marker] of [['busy', 'radar'], ['waiting-question', 'status-warning'], ['waiting-permission', 'status-warning'], ['error', 'status-danger']]) {
@@ -579,6 +592,10 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
         assert.equal(tail(1).key, wrap.key);
         assert.equal(tail(1).value, undefined);
     }
+    row(1).onHover({ entered: true });
+    assert.ok(statusWrap(1), 'status remains visible alongside hover pin');
+    assert.equal(row(1).nodes[2].nodes.at(-1).icon, 'pin');
+    row(1).onHover({ entered: false });
     header().onPress();
     assert.equal(group().nodes.length, 2);
     assert.equal(rowWrappers().length, 1, 'selected chat remains visible when the project is collapsed');
@@ -618,6 +635,16 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     drag(3, 1, 'before');
     assert.equal(title(1).value, 'Topic 3');
     drag(1, 3, 'after');
+    const scrollSource = row(0).nodes[0].nodes.find(node => node.onPointerDown);
+    scrollSource.onPointerDown({ button: 'left', x: 12, y: 14 });
+    scrollSource.onPointerMove({ x: 12, y: 70 });
+    const beforeScroll = root().nodes.find(node => node.key === 'moving-chat').offset.y;
+    tree().onScroll({ y: 56 });
+    scrollSource.onPointerMove({ x: 12, y: 126 });
+    assert.equal(root().nodes.find(node => node.key === 'moving-chat').offset.y, beforeScroll,
+        'scrolling does not move the preview away from the stationary cursor');
+    scrollSource.onPointerUp({ x: 12, y: 126, cancelled: true });
+    tree().onScroll({ y: 0 });
     await sort('projects/manual');
     ui.setRouted(null);
     ui.fireRouted(null);
@@ -748,7 +775,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(plus.icon, 'plus');
     await Promise.all([plus.onPress(), plus.onPress()]);
     assert.deepEqual(ui.requests.slice(2), [
-        ['POST', '/api/session', { location: { directory: '/test' } }, { server: 'wsl', directory: '/test' }],
+        ['POST', '/api/session', { location: { directory: '/test' } }, { server: 'wsl' }],
     ]);
     assert.equal(values.assignments['wsl\0fresh'], 'a');
     assert.equal(values.ordering.lists.a[0], 'wsl\0fresh');
@@ -802,25 +829,26 @@ test('rows show servers at the top, age on idle chats, and hide time during stat
     const rows = Object.fromEntries(localRows.map(outer => [
         outer.nodes[1].nodes[0].value, outer,
     ]));
-    assert.equal(rows['Local task'].nodes[1].nodes[1].value, '2h');
-    assert.equal(rows['Failure'].nodes[1].nodes[1].nodes[0].fill, 'status-danger');
-    assert.equal(rows['Failure'].nodes[1].nodes[1].value, undefined);
-    assert.match(rows['Busy'].nodes[1].nodes[1].nodes[0].key, /^radar\/chat\//);
-    assert.equal(rows['Busy'].nodes[1].nodes[1].value, undefined);
+    assert.equal(rows['Local task'].nodes[2].nodes[0].value, '2h');
+    assert.equal(rows['Failure'].nodes[2].nodes[0].nodes[0].fill, 'status-danger');
+    assert.equal(rows['Failure'].nodes[2].nodes[0].value, undefined);
+    assert.match(rows['Busy'].nodes[2].nodes[0].nodes[0].key, /^radar\/chat\//);
+    assert.equal(rows['Busy'].nodes[2].nodes[0].value, undefined);
     for (const outer of localRows) {
         assert.equal(outer.nodes[1].nodes.some(node => node.value === 'This PC'), false,
             'server name must not repeat on chat rows');
     }
     const wslRow = servers[0].nodes[1].nodes[0].nodes[1].nodes[0];
-    assert.equal(wslRow.nodes[1].nodes[1].value, '3m');
+    assert.equal(wslRow.nodes[2].nodes[0].value, '3m');
 
-    // Moving chats offers only projects belonging to the chat's own server.
+    // Moving chats offers projects on every connected server, source first.
     await wslRow.onContextMenu({ x: 5, y: 5 });
     let move = ui.menus.at(-1).items.find(item => item.id === 'move');
-    assert.deepEqual(move.children.filter(item => item.id && item.id.startsWith('to/')).map(item => item.id), ['to/remote']);
+    assert.deepEqual(move.children.filter(item => item.id && item.id.startsWith('to/')).map(item => item.id), ['to/remote', 'to/local']);
     await rows['Local task'].onContextMenu({ x: 5, y: 5 });
     move = ui.menus.at(-1).items.find(item => item.id === 'move');
-    assert.deepEqual(move.children.filter(item => item.id && item.id.startsWith('to/')).map(item => item.id), ['to/local']);
+    assert.deepEqual(move.children.filter(item => item.id && item.id.startsWith('to/')).map(item => item.id), ['to/local', 'to/remote']);
+    assert.equal(move.children.find(item => item.id === 'to/remote').title, 'Ubuntu-24.04 · Remote');
 
     // Drag the local server icon above the WSL server.
     const localHandle = serverNode(ui, 'local').nodes[0].nodes[0].nodes.find(node => node.onPointerDown);
@@ -857,7 +885,7 @@ test('collapsed projects keep running chats visible and hide idle chats', () => 
     const header = () => group().nodes[0].nodes[0].nodes[1];
     const rows = () => group().nodes.filter(node => node.key && node.key.startsWith('row/'));
     const rowTitle = wrapper => wrapper.nodes[0].nodes[1].nodes[0].value;
-    const rowTail = wrapper => wrapper.nodes[0].nodes[1].nodes[1];
+    const rowTail = wrapper => wrapper.nodes[0].nodes[2].nodes[0];
 
     assert.equal(rows().length, 3);
     header().onPress(); // collapse the project
@@ -1066,6 +1094,26 @@ test('smart collapse shows recently changed idle chats within configured hours',
     }
     assert.equal(catalog(memory(values), () => 'id').settings().smartRecentHours, 72);
 
+    const projectOptions = () => group().nodes[0].nodes[0].nodes[2].nodes.find(node => node.key === 'project-sort/a');
+    ui.setMenu('hours/6');
+    await projectOptions().onPress();
+    assert.deepEqual(titles(), expected[6].sort());
+    assert.equal(values.ordering.smartRecentHours, 72);
+    assert.equal(values.ordering.projectRecentHours.a, 6);
+    await pickSettings('hours/48');
+    assert.deepEqual(titles(), expected[6].sort(), 'project override survives global changes');
+    ui.setMenu('hours/default');
+    await projectOptions().onPress();
+    assert.deepEqual(titles(), expected[48].sort());
+
+    ui.setMenu('chats/manual');
+    await projectOptions().onPress();
+    const collapsedRow = group().nodes.find(node => node.key && node.key.startsWith('row/'));
+    assert.ok(findUi(collapsedRow, node => node.onPointerDown), 'visible chats in a manually sorted collapsed project can be dragged');
+    ui.setMenu('chats/updated');
+    await projectOptions().onPress();
+    assert.equal(findUi(group().nodes.find(node => node.key && node.key.startsWith('row/')), node => node.onPointerDown), null);
+
     await pickSettings('smart-collapse');
     await pickSettings(null);
     const switchedOff = ui.menus.at(-1).items;
@@ -1097,13 +1145,20 @@ test('pinned chats use the standard pin action and never collapse', async () => 
     header().onPress();
     let wrapper = wrappers().find(node => node.nodes[0].nodes[1].nodes[0].value === 'Pinned old');
     assert.ok(wrapper);
-    assert.equal(findUi(wrapper, node => node.kind === 'icon' && node.value === 'pin'), null);
+    const pinControl = row => findUi(row, node => node.kind === 'iconButton' && node.icon === 'pin');
+    assert.equal(pinControl(wrapper), null);
+    assert.equal(wrapper.nodes[0].nodes.at(-1).nodes[0].key, 'time');
+    const tailWidth = wrapper.nodes[0].nodes.at(-1).w;
+    wrapper.nodes[0].onHover({ entered: true });
+    wrapper = wrappers().find(node => node.nodes[0].nodes[1].nodes[0].value === 'Pinned old');
+    assert.ok(pinControl(wrapper));
+    assert.equal(wrapper.nodes[0].nodes.at(-1).nodes[0].icon, 'pin');
+    assert.equal(wrapper.nodes[0].nodes.at(-1).w, tailWidth);
     ui.setMenu(null);
     await wrapper.nodes[0].onContextMenu({});
     let pinItem = ui.menus.at(-1).items.find(item => item.id === 'pin');
-    assert.deepEqual([pinItem.title, pinItem.icon, pinItem.checked], [strings['nav.pin'], 'pin', false]);
-    ui.setMenu('pin');
-    await wrapper.nodes[0].onContextMenu({});
+    assert.deepEqual([pinItem.title, pinItem.icon, pinItem.checked], [strings['nav.pin'], undefined, false]);
+    pinControl(wrapper).onPress();
     assert.equal(values.pinned[address(chats[2])], true);
 
     header().onPress();
@@ -1111,13 +1166,16 @@ test('pinned chats use the standard pin action and never collapse', async () => 
     assert.deepEqual(titles(), ['Pinned old', 'Busy', 'Recent normal'],
         'manual collapse restores the smart view, including pins');
     wrapper = wrappers()[0];
-    const pinIcon = findUi(wrapper, node => node.kind === 'icon' && node.value === 'pin');
-    assert.ok(pinIcon, 'pinned row uses the standard pin icon');
-    assert.equal(pinIcon.size, 12);
+    const pinIcon = pinControl(wrapper);
+    assert.ok(pinIcon.pressed, 'pinned row uses the standard pin button');
+    wrapper.nodes[0].onHover({ entered: false });
+    wrapper = wrappers()[0];
+    assert.equal(pinControl(wrapper), null);
+    assert.equal(wrapper.nodes[0].nodes.at(-1).nodes[0].key, 'time');
     ui.setMenu(null);
     await wrapper.nodes[0].onContextMenu({});
     pinItem = ui.menus.at(-1).items.find(item => item.id === 'pin');
-    assert.deepEqual([pinItem.title, pinItem.icon, pinItem.checked], [strings['nav.unpin'], 'pin', true]);
+    assert.deepEqual([pinItem.title, pinItem.icon, pinItem.checked], [strings['nav.unpin'], undefined, true]);
     ui.setMenu('pin');
     await wrapper.nodes[0].onContextMenu({});
     assert.equal(values.pinned[address(chats[2])], undefined);
@@ -1156,15 +1214,16 @@ test('recent sorting uses last idle completion instead of a moved updated time',
     });
     const root = () => ui.render();
     const group = () => root().nodes[1].nodes[0].nodes[1].nodes[0];
-    const lines = () => group().nodes
+    const rows = () => group().nodes
         .filter(node => node.key && node.key.startsWith('row/'))
-        .map(wrapper => wrapper.nodes[0].nodes[1]);
+        .map(wrapper => wrapper.nodes[0]);
+    const lines = () => rows().map(row => row.nodes[1]);
     assert.deepEqual(lines().map(line => line.nodes[0].value), ['Moved later', 'Finished later']);
     await ui.advance(0);
     await ui.settle();
     assert.deepEqual(lines().map(line => line.nodes[0].value), ['Finished later', 'Moved later'],
         'completion time from time.idle wins over a later move timestamp');
-    assert.deepEqual(lines().map(line => line.nodes[1].value), ['1h', '6h'],
+    assert.deepEqual(rows().map(row => row.nodes[2].nodes[0].value), ['1h', '6h'],
         'displayed ages use the same completion timestamp');
 });
 
@@ -1246,7 +1305,8 @@ test('native session menu, header picker and project badges stay in sync', async
         assignments: { [address(chats[0])]: 'a' },
         collapsed: {},
     };
-    const ui = createUi({ values, chats });
+    const ui = createUi({ values, chats, serverRequest: async (method, path) =>
+        path === '/api/location' ? { ok: true, json: { directory: '/projects/beta' } } : { ok: true } });
     ui.render();
     assert.deepEqual(ui.owners, [['one', { badge: 'Alpha' }]]);
 
@@ -1281,7 +1341,7 @@ test('native session menu, header picker and project badges stay in sync', async
         strings['nav.inbox']);
 
     ui.setSelect('2');
-    ui.setPrompt(spec => spec.title === strings['nav.create'] ? 'Beta' : '/projects/beta');
+    ui.setPrompt(spec => { assert.equal(spec.title, strings['nav.create']); return 'Beta'; });
     await ui.renderHeader({ sessionId: 'two' }).onPress();
     assert.equal(ui.selects.at(-1).title, strings['nav.move'] + ' · Two');
     assert.deepEqual(values.folders.at(-1), {
@@ -1316,6 +1376,7 @@ test('real moves call session.move with queue and keep assignments on failure', 
         values, chats,
         servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }],
         serverRequest: async (...args) => {
+            if (args[1] === '/api/location') return { ok: true, json: { directory: '/work/gamma' } };
             if (args[0] === 'POST' && args[1] === '/api/session') {
                 return { ok: true, json: { data: { id: 'fresh' } } };
             }
@@ -1351,9 +1412,9 @@ test('real moves call session.move with queue and keep assignments on failure', 
         { server: 'wsl', directory: '/work/alpha', timeout: 30 },
     ]);
 
-    // A folder without a directory asks for one once and remembers it.
+    // A folder without a directory uses the server default and remembers it.
     ui.setSelect('2');
-    ui.setPrompt('/work/gamma');
+    ui.setPrompt(() => { throw new Error('Unexpected directory prompt'); });
     await move.run('idle');
     assert.equal(values.folders.find(folder => folder.id === 'c').directory, '/work/gamma');
     assert.equal(values.assignments[address(chats[0])], 'c');
@@ -1372,10 +1433,83 @@ test('real moves call session.move with queue and keep assignments on failure', 
     await plus.onPress();
     assert.deepEqual(ui.requests.find(request => request[0] === 'POST' && request[1] === '/api/session'), [
         'POST', '/api/session', { location: { directory: '/work/gamma2' } },
-        { server: 'wsl', directory: '/work/gamma2' },
+        { server: 'wsl' },
     ]);
     assert.equal(values.assignments['wsl\0fresh'], 'c');
     assert.equal(ui.opened.at(-1).sessionId, 'fresh');
+});
+
+test('cross-server moves import history before archiving the original', async () => {
+    const chat = { id: 'one', title: 'One', serverId: 'wsl', directory: '/source', status: 'idle' };
+    const values = { folders: [
+        { id: 'a', name: 'Same', serverId: 'wsl', directory: '/source' },
+        { id: 'b', name: 'Same', serverId: 'local', directory: 'Билды' },
+    ], assignments: { [address(chat)]: 'a' }, pinned: { [address(chat)]: true } };
+    const transcript = { info: { id: 'one' }, messages: [{ id: 'message' }] };
+    let failing = true;
+    let active = true;
+    const ui = createUi({ values, chats: [chat], confirmAnswer: true, selectAnswer: '1',
+        promptAnswer: () => { throw new Error('Unexpected directory prompt'); },
+        servers: [{ key: 'wsl', name: 'WSL' }, { key: 'local', name: 'PC' }],
+        serverRequest: async (method, path, body, options) => {
+            if (path === '/api/location') {
+                assert.deepEqual(options, { server: 'local' });
+                return { ok: true, json: { directory: 'C:\\Users\\Fenrir' } };
+            }
+            if (path === '/api/session/active') return { ok: true, json: { data: active ? { one: { type: 'running' } } : {} } };
+            if (path.endsWith('/inbox')) return { ok: true, json: { data: [] } };
+            if (path.endsWith('/export')) return { ok: true, json: { data: transcript } };
+            if (path.endsWith('/import')) return failing ? { ok: false, status: 409 } : { ok: true, json: { data: { id: 'one' } } };
+            return { ok: true };
+        } });
+    const move = ui.menuItems.find(item => item.id === 'move-to-project');
+    await move.run('one');
+    assert.equal(ui.selects.at(-1).options[1].label, 'PC · Same');
+    assert.equal(ui.requests.some(request => request[1].endsWith('/export')), false);
+    active = false;
+    await move.run('one');
+    assert.equal(values.assignments['local\0one'], undefined);
+    assert.equal(ui.requests.some(request => request[0] === 'PATCH'), false);
+    failing = false;
+    await move.run('one');
+    assert.equal(values.assignments['local\0one'], 'b');
+    assert.equal(values.pinned['local\0one'], true);
+    assert.deepEqual(ui.requests.at(-2), ['POST', '/api/experimental/session/import',
+        { ...transcript, location: { directory: 'C:\\Users\\Fenrir' } }, { server: 'local', timeout: 120 }]);
+    assert.equal(values.folders[1].directory, 'C:\\Users\\Fenrir');
+    assert.deepEqual(ui.requests.at(-1), ['PATCH', '/api/session/one', { archived: true }, { server: 'wsl', timeout: 60 }]);
+    assert.equal(values.assignments[address(chat)], 'a', 'archived source retains its project for recovery');
+    assert.deepEqual(ui.opened.at(-1), { server: 'local', sessionId: 'one', directory: 'C:\\Users\\Fenrir', focus: true });
+    assert.ok(ui.toasts.some(toast => toast?.title === strings['nav.transferProgress'] && toast.persistent));
+    assert.ok(ui.toasts.some(toast => Array.isArray(toast) && toast[0] === strings['nav.transferDone']));
+    assert.equal(ui.toasts.at(-1), 'dismissed');
+    const moved = findUi(ui.render(), node => node.key === 'chat/' + JSON.stringify('local\0one'));
+    assert.ok(moved, 'imported chat appears before native session cache refreshes');
+    assert.equal(findUi(ui.render(), node => node.key === 'chat/' + JSON.stringify(address(chat))), null);
+});
+
+test('new chats target the owning remote server even when another server is active', async () => {
+    const values = { folders: [{ id: 'remote', name: 'Remote project', serverId: 'ssh:remote' }],
+        ordering: { smartCollapse: false }, assignments: {}, collapsed: {} };
+    const ui = createUi({ values, currentServer: 'local', servers: [{ key: 'local' }, { key: 'ssh:remote' }],
+        serverRequest: async (method, path, body, options) => {
+            if (path === '/api/location') {
+                assert.deepEqual(options, { server: 'ssh:remote' });
+                return { ok: true, json: { directory: '/work/remote' } };
+            }
+            if (method === 'POST' && path === '/api/session') {
+                assert.deepEqual(options, { server: 'ssh:remote' });
+                assert.deepEqual(body, { location: { directory: '/work/remote' } });
+                return { ok: true, json: { data: { id: 'created' } } };
+            }
+            return { ok: true, json: { data: [] } };
+        } });
+    const plus = findUi(ui.render(), node => node.key === 'new-chat/remote');
+    await plus.onPress();
+    assert.equal(ui.errors.length, 0);
+    assert.equal(values.assignments['ssh:remote\0created'], 'remote');
+    assert.equal(values.folders[0].directory, '/work/remote');
+    assert.deepEqual(ui.opened.at(-1), { server: 'ssh:remote', sessionId: 'created', directory: '/work/remote', focus: true });
 });
 
 test('dragging a chat to another project performs a real move', async () => {

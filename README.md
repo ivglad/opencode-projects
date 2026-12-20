@@ -9,10 +9,10 @@ Sidebar plugin for OpenCode Desktop. Chats are grouped into projects inside each
 ## Features
 
 - **Project hierarchy:** organize chats by server and project; create, rename, and delete projects, and collapse servers and projects independently.
-- **Smart collapse:** keep working chats, permission requests, questions, unread replies, errors, pinned chats, the selected chat, and recent chats visible in collapsed projects. Toggle it directly from the sidebar; choose an activity window of 6, 12, 24, 48, or 72 hours.
+- **Smart collapse:** keep working chats, permission requests, questions, unread replies, errors, pinned chats, the selected chat, and recent chats visible in collapsed projects. Toggle it directly from the sidebar; choose an activity window of 6, 12, 24, 48, or 72 hours globally or per project.
 - **Pinned chats:** keep important chats visible at the top of their project, even in collapsed projects.
 - **Sorting:** Manual or Recent modes for servers, projects, and chats, with a separate chat sorting override for each project. Recent follows the last completed turn and prioritizes working chats.
-- **Drag-and-drop:** reorder servers, projects, and chats in Manual mode and move chats between projects on the same server.
+- **Drag-and-drop:** reorder servers, projects, and chats in Manual mode and move chats between manually sorted projects on the same server.
 - **Real project moves:** move sessions through OpenCode's API, with a working directory for each project. New turns and new chats use that directory.
 - **Session integration:** move or detach chats from OpenCode's native session menu, see project badges in session lists, and choose a project from the session header.
 - **Chat status:** see active work with an animated dot grid, unread replies, errors that clear after viewing, and permission or question indicators. Idle chats display compact age labels; collapsed sections show the highest-priority hidden status.
@@ -29,9 +29,9 @@ Click a server or project name to collapse or expand it; click "Projects" to col
 
 ### Smart collapse and pins
 
-Smart collapse is enabled by default. Servers start open, projects start collapsed, and the sidebar keeps chats with a status, the selected chat, pinned chats, and recent idle chats visible. Set the **Active chats** window in Settings; the default is 24 hours.
+Smart collapse is enabled by default. Servers start open, projects start collapsed, and the sidebar keeps chats with a status, the selected chat, pinned chats, and recent idle chats visible. Set the **Active chats** window in Settings; the default is 24 hours. Each project can override the global window from its own Settings menu or choose Use global setting.
 
-Pin or unpin a chat from its context menu. Pinned chats use OpenCode's standard pin icon, stay visible in collapsed projects, and sort first. Expand a project to see its full history in pages of six; collapse it again to return to the smart view. Servers can still be collapsed manually. Turning Smart collapse off restores normal collapse preferences; turning it back on resets manual server and project overrides.
+Pin or unpin a chat using the pin button on the right of its row (replaces the age on hover) or from its context menu. Pinned chats use OpenCode's standard pin icon, stay visible in collapsed projects, and sort first. Expand a project to see its full history in pages of six; collapse it again to return to the smart view. Servers can still be collapsed manually. Turning Smart collapse off restores normal collapse preferences; turning it back on resets manual server and project overrides.
 
 ### Sorting and drag-and-drop
 
@@ -39,13 +39,13 @@ Click the sliders icon or right-click the Projects heading to open Settings. Hov
 
 Toggle Smart collapse using the collapse icon beside Settings or the checked menu item. Both Smart collapse and Active chats have short explanatory text in Settings.
 
-Drag a server icon, folder icon, or chat handle to reorder items in Manual mode. Drop a chat on a project header to make it first. Cross-server moves are blocked; the chat context menu lists projects from the same server.
+Drag a server icon, folder icon, or chat handle to reorder items in Manual mode, including visible chats in collapsed projects. Both source and destination projects must use Manual chat sorting for drag-and-drop. Drop a chat on a project header to make it first. Use **Move to project** in the chat menu or header picker to move between connected servers. Cross-server moves show a progress notification, import the completed transcript into the destination directory and archive the original only after a successful import. The destination project expands and the transferred chat opens when the move completes. The chat must be idle with an empty queue; files and server-local state remain on the original server.
 
 ### Project moves and session integration
 
 Moving a chat to another project by drag-and-drop, the chat menu, or the native session menu really moves it: the plugin calls the server's session move endpoint with the target project's working directory, so later turns run in that project. Busy chats use queue delivery and move after the current turn finishes. If the server rejects the move, the chat stays in its source project. Moving to Unassigned only detaches the chat from the plugin project.
 
-A project's Working directory can be changed from its context menu. For existing projects the plugin picks the chats' shared directory, a clear majority directory, or a directory matching the project name; only truly ambiguous projects ask for it on the first move or new chat. New chats in a project use that directory.
+A project's Working directory can be changed from its context menu. For existing projects the plugin picks the chats' shared directory, a clear majority directory, or a directory matching the project name. If no valid absolute directory is known, the first move or new chat automatically resolves and saves the owning server's default OpenCode location. No manual path is needed. New chats use the project's directory regardless of which server is active.
 
 Right-click a session in the native sidebar, tab strip, Home, or session header and choose Move to project or Remove from project. The project chip in the session header opens the same picker and shows Unassigned when the chat has no project. Assigned chats get their project name as a badge in native session lists.
 
@@ -68,10 +68,10 @@ node --test test/sidebar.test.cjs
 ### Возможности
 
 - **Иерархия проектов:** чаты распределены по серверам и проектам. Проекты можно создавать, переименовывать, удалять и сворачивать; серверы сворачиваются независимо.
-- **Умное сворачивание:** в свёрнутых проектах видны работающие чаты, запросы разрешения, вопросы, непрочитанные ответы, ошибки, закреплённые, выбранный и недавние чаты. Режим переключается кнопкой в заголовке панели; окно активности настраивается на 6, 12, 24, 48 или 72 часа.
+- **Умное сворачивание:** в свёрнутых проектах видны работающие чаты, запросы разрешения, вопросы, непрочитанные ответы, ошибки, закреплённые, выбранный и недавние чаты. Режим переключается кнопкой в заголовке панели; окно активности настраивается на 6, 12, 24, 48 или 72 часа глобально или отдельно для каждого проекта.
 - **Закрепление чатов:** важные чаты остаются видимыми в начале списка даже в свёрнутом проекте.
 - **Сортировка:** ручной режим и режим «Недавние» для серверов, проектов и чатов; отдельная настройка сортировки чатов каждого проекта. В режиме «Недавние» учитывается время последнего завершённого хода, а работающие чаты идут первыми.
-- **Перетаскивание:** изменение порядка серверов, проектов и чатов в ручном режиме, перенос чатов между проектами одного сервера.
+- **Перетаскивание:** изменение порядка серверов, проектов и чатов в ручном режиме, перенос чатов между проектами одного сервера с ручной сортировкой.
 - **Перенос между проектами:** через API OpenCode с рабочим каталогом каждого проекта. Следующие ходы и новые чаты выполняются в его каталоге.
 - **Интеграция с сессиями:** перенос и открепление чатов из нативного меню сессии, бейджи проектов в списках сессий и выбор проекта в заголовке чата.
 - **Статусы чатов:** работа отмечается анимированной сеткой точек; отдельно видны непрочитанные ответы, ошибки со сбросом после просмотра, запросы разрешения и вопросы. У обычных чатов отображается время последней активности; свёрнутые разделы показывают самый важный скрытый статус.
@@ -88,9 +88,9 @@ node --test test/sidebar.test.cjs
 
 #### Умное сворачивание и закрепление
 
-Умное сворачивание включено по умолчанию. Серверы раскрыты, проекты свёрнуты; в панели остаются чаты со статусами, выбранный, закреплённые и недавние обычные чаты. Период **«Активные чаты»** задаётся в настройках, по умолчанию 24 часа.
+Умное сворачивание включено по умолчанию. Серверы раскрыты, проекты свёрнуты; в панели остаются чаты со статусами, выбранный, закреплённые и недавние обычные чаты. Период **«Активные чаты»** задаётся в настройках, по умолчанию 24 часа. В настройках каждого проекта можно выбрать собственный период или пункт «Общая настройка».
 
-Закрепить или открепить чат можно из его контекстного меню. Закреплённые чаты отмечены стандартной иконкой OpenCode, остаются видимыми в свёрнутых проектах и идут первыми. Раскройте проект, чтобы увидеть всю историю по шесть чатов на странице; повторное сворачивание вернёт исходный умный вид. Серверы по-прежнему можно сворачивать вручную. Выключение умного сворачивания возвращает обычные настройки сворачивания, повторное включение сбрасывает ручные переопределения серверов и проектов.
+Закрепить или открепить чат можно кнопкой справа в строке (при наведении заменяет время), а также из контекстного меню. Закреплённые чаты отмечены стандартной иконкой OpenCode, остаются видимыми в свёрнутых проектах и идут первыми. Раскройте проект, чтобы увидеть всю историю по шесть чатов на странице; повторное сворачивание вернёт исходный умный вид. Серверы по-прежнему можно сворачивать вручную. Выключение умного сворачивания возвращает обычные настройки сворачивания, повторное включение сбрасывает ручные переопределения серверов и проектов.
 
 #### Сортировка и перетаскивание
 
@@ -98,13 +98,13 @@ node --test test/sidebar.test.cjs
 
 Умное сворачивание переключается кнопкой рядом с настройками или пунктом меню с галочкой. Под пунктами «Умное сворачивание» и «Активные чаты» в настройках есть краткие пояснения.
 
-В ручном режиме тяните иконку сервера, иконку папки или ручку чата, чтобы изменить порядок. Бросьте чат на заголовок проекта, чтобы поставить его первым. Перенос между серверами запрещён; контекстное меню чата показывает проекты его сервера.
+В ручном режиме тяните иконку сервера, иконку папки или ручку чата, чтобы изменить порядок, в том числе у видимых чатов свёрнутого проекта. Для перетаскивания чатов оба проекта должны использовать ручную сортировку. Бросьте чат на заголовок проекта, чтобы поставить его первым. Для переноса между подключёнными серверами выберите **«Переместить в проект»** в меню чата или в его заголовке. Во время переноса показывается уведомление, завершённая история импортируется в каталог целевого проекта, а оригинал архивируется только после успешного импорта. По завершении целевой проект раскрывается, перенесённый чат открывается. Чат должен быть неактивным, а его очередь пустой; файлы и локальное состояние остаются на исходном сервере.
 
 #### Перенос между проектами и интеграция с сессиями
 
 Перенос чата в другой проект перетаскиванием, через меню чата или нативное меню сессии действительно перемещает его: плагин вызывает endpoint переноса сессии с рабочим каталогом целевого проекта, поэтому следующие ходы выполняются уже в нём. Работающие чаты переносятся с доставкой `queue`, после завершения текущего хода. Если сервер отклонил перенос, чат остаётся в исходном проекте. Перенос в «Без проекта» только открепляет чат от проекта плагина.
 
-Рабочий каталог проекта можно изменить в контекстном меню проекта. Для существующих проектов плагин выбирает общий каталог чатов, явный каталог большинства или каталог, совпадающий с названием проекта; запрос появляется только у действительно неоднозначных проектов при первом переносе или новом чате. Новые чаты в проекте используют этот каталог.
+Рабочий каталог проекта можно изменить в контекстном меню проекта. Для существующих проектов плагин выбирает общий каталог чатов, явный каталог большинства или каталог, совпадающий с названием проекта. Если корректный абсолютный путь неизвестен, при первом переносе или создании чата плагин автоматически получает и сохраняет каталог OpenCode по умолчанию на сервере проекта. Вводить путь вручную не нужно. Новые чаты используют каталог проекта независимо от текущего активного сервера.
 
 В нативной боковой панели, полосе вкладок, на Home или в заголовке сессии откройте контекстное меню чата и выберите «Переместить в проект» или «Убрать из проекта». Название проекта в заголовке сессии открывает тот же выбор; для чата без проекта показывается «Без проекта». У чатов из проектов в нативных списках сессий появляется бейдж с названием проекта.
 

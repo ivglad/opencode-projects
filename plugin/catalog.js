@@ -55,6 +55,10 @@ function modeFor(order, scope) {
     return order.modes && order.modes[scope] || order.chats || 'updated';
 }
 
+function recentHoursFor(order, scope) {
+    return order.projectRecentHours?.[scope] || order.smartRecentHours;
+}
+
 function ownerOf(folder, links) {
     if (folder && folder.serverId) return normalize(folder.serverId);
     if (links) {
@@ -259,6 +263,8 @@ function catalog(store, uuid) {
             smartCollapse: value.smartCollapse !== false,
             smartExpanded: Object.assign({}, value.smartExpanded),
             smartCollapsedServers: Object.assign({}, value.smartCollapsedServers),
+            projectRecentHours: Object.fromEntries(Object.entries(value.projectRecentHours || {})
+                .filter(([, hours]) => recentHoursOptions.includes(hours))),
             smartRecentHours: recentHoursOptions.includes(Number(value.smartRecentHours))
                 ? Number(value.smartRecentHours) : 24,
         };
@@ -420,6 +426,7 @@ function catalog(store, uuid) {
         delete order.lists[id];
         if (order.modes) delete order.modes[id];
         if (order.smartExpanded) delete order.smartExpanded[id];
+        delete order.projectRecentHours[id];
         ordering.Set(order);
         const next = Object.assign({}, links());
         for (const key of Object.keys(next)) if (next[key] === id) delete next[key];
@@ -494,12 +501,17 @@ function catalog(store, uuid) {
         ordering.Set(order);
     }
 
-    function setRecentHours(hours) {
+    function setRecentHours(hours, scope) {
         const next = Number(hours);
-        if (!recentHoursOptions.includes(next)) return;
         const order = settings();
-        if (order.smartRecentHours === next) return;
-        order.smartRecentHours = next;
+        if (scope != null && hours == null) {
+            delete order.projectRecentHours[scope];
+        } else if (!recentHoursOptions.includes(next)) return;
+        else if (scope != null) order.projectRecentHours[scope] = next;
+        else {
+            if (order.smartRecentHours === next) return;
+            order.smartRecentHours = next;
+        }
         ordering.Set(order);
     }
 
@@ -624,7 +636,8 @@ function catalog(store, uuid) {
 
         if (!payload.startsWith('chat:')) return;
         const key = payload.slice(5);
-        if (key === anchor || !flat.some(group => group.rows.some(item => item.key === key))) return;
+        const source = flat.find(group => group.rows.some(item => item.key === key));
+        if (key === anchor || !source || modeFor(order, source.scope) !== 'manual') return;
         const chatServer = hostOfKey(key);
         if ((target.serverKey && target.serverKey !== chatServer) || (serverKey && serverKey !== chatServer)) return;
         const targetId = target.project.id;
@@ -633,10 +646,7 @@ function catalog(store, uuid) {
             if (!folder || ownerOf(folder, links()) !== chatServer) return;
         }
         const scope = target.scope || (targetId === inbox ? inboxScope(chatServer) : targetId);
-        if (modeFor(order, scope) !== 'manual') {
-            if (assigned(key) !== targetId) place(key, targetId);
-            return;
-        }
+        if (modeFor(order, scope) !== 'manual') return;
         remember(order, [target]);
         const list = (order.lists[scope] || []).filter(item => item !== key);
         if (anchor && !list.includes(anchor)) return;
@@ -666,6 +676,7 @@ function catalog(store, uuid) {
         setSmartCollapse,
         setRecentHours,
         togglePin,
+        isPinned: key => !!(pinnedStore.Get() || {})[key],
         initialize,
         migrate,
         sort,
@@ -681,4 +692,4 @@ function catalog(store, uuid) {
     };
 }
 
-module.exports = { catalog, host, address, inbox, modeFor, normalize };
+module.exports = { catalog, host, address, inbox, modeFor, recentHoursFor, normalize };
