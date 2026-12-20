@@ -386,13 +386,26 @@ module.exports = desktop.defineWindow(ctx => {
             popovers.Open(Object.assign({ id: 'settings' }, settingsPosition(event)));
         }
 
-        function openProjectSort(group) {
+        async function openProjectSort(group) {
             const anchorKey = 'project-toggle/' + groupKey(group);
-            popovers.Open({
-                id: 'project-sort', anchorKey, triggerKey: anchorKey,
-                side: 'right', align: 'start', gap: 4,
-                data: { scope: group.scope, name: group.project.name },
+            const mode = group.mode;
+            const picked = await ctx.GetService('Menu').OpenAsync({
+                anchorKey,
+                label: text('sortChats') + ' · ' + group.project.name,
+                items: [{
+                    id: 'chats',
+                    title: text('sort.chats'),
+                    detail: text('sort.' + mode),
+                    children: ['manual', 'updated'].map(choice => ({
+                        id: 'chats/' + choice,
+                        title: text('sort.' + choice),
+                        checked: mode === choice,
+                    })),
+                }],
             });
+            if (picked && picked.startsWith('chats/')) {
+                data.sort('chats', picked.slice(6), servers, group.scope);
+            }
         }
 
         const heading = ui.row({ h: rowHeight, w: 'full', align: 'center', pr: 4 }, [
@@ -920,15 +933,41 @@ module.exports = desktop.defineWindow(ctx => {
 
     const popoverSurface = Object.freeze({ radius: 6, fill: 'surface-1', shadow: 'floating' });
 
+    async function openSortingMenu() {
+        const order = data.settings();
+        const items = ['servers', 'projects', 'chats'].map(kind => ({
+            id: kind,
+            title: text('sort.' + kind),
+            detail: text('sort.' + order[kind]),
+            children: ['manual', 'updated'].map(mode => ({
+                id: kind + '/' + mode,
+                title: text('sort.' + mode),
+                checked: order[kind] === mode,
+            })),
+        }));
+        const picked = await ctx.GetService('Menu').OpenAsync({
+            anchorKey: 'settings-sorting-row', label: text('sort'), items,
+        });
+        if (!picked) return;
+        const [kind, mode] = picked.split('/');
+        data.sort(kind, mode, snapshot ? snapshot.servers : []);
+        if (typeof popovers.Close === 'function') popovers.Close();
+    }
+
     function renderSettings(view) {
         const bind = fn => view.Handler(fn);
         signal.Version();
         const order = data.settings();
         const rows = [
-            ui.flyoutRow({
-                key: 'sorting-row', text: text('sort'),
-                popover: 'settings-sorting', side: 'right',
-            }),
+            ui.row({
+                key: 'settings-sorting-row', w: 'full', h: 28, pl: 12, pr: 6, gap: 8,
+                align: 'center', radius: 4, hover: 'surface-hover', role: 'button',
+                label: text('sort'), help: text('sort'), onPress: bind(openSortingMenu),
+            }, [
+                ui.text(text('sort'), { key: 'settings-sorting-label', size: 13, weight: 440, lineHeight: 16,
+                    color: 'text-base', grow: 1, minW: 0, noWrap: true, truncate: true }),
+                ui.icon('chevron-right', { key: 'settings-sorting-chevron', size: 16, color: 'icon-muted' }),
+            ]),
             ui.divider({ key: 'settings-divider' }),
             ui.row({
                 key: 'smart-collapse-row', w: 'full', h: 32, px: 8, gap: 8, align: 'center',
@@ -953,38 +992,6 @@ module.exports = desktop.defineWindow(ctx => {
         return ui.col(Object.assign({ key: 'settings-panel', w: 248, pad: 4, gap: 2 }, popoverSurface), rows);
     }
 
-    function renderSorting(view) {
-        signal.Version();
-        const order = data.settings();
-        return ui.col(Object.assign({ key: 'settings-sorting-panel', w: 200, pad: 4, gap: 2 }, popoverSurface),
-            ['servers', 'projects', 'chats'].map(kind => ui.flyoutRow({
-                key: 'sorting-' + kind,
-                text: text('sort.' + kind),
-                detail: text('sort.' + order[kind]),
-                popover: 'settings-sort',
-                props: { kind },
-                side: 'right',
-            })));
-    }
-
-    function renderSortOptions(view, props) {
-        const bind = fn => view.Handler(fn);
-        signal.Version();
-        const kind = props && props.data && props.data.kind || 'chats';
-        const order = data.settings();
-        const current = order[kind];
-        return ui.col(Object.assign({ key: 'settings-sort-' + kind, w: 160, pad: 4, gap: 2 }, popoverSurface),
-            ['manual', 'updated'].map(mode => ui.radio({
-                key: 'sort-' + kind + '-' + mode,
-                text: text('sort.' + mode),
-                checked: current === mode,
-                onChange: bind(() => {
-                    data.sort(kind, mode, snapshot ? snapshot.servers : []);
-                    if (typeof popovers.Close === 'function') popovers.Close();
-                }),
-            })));
-    }
-
     function renderActiveHours(view) {
         const bind = fn => view.Handler(fn);
         signal.Version();
@@ -996,24 +1003,6 @@ module.exports = desktop.defineWindow(ctx => {
                 checked: order.smartRecentHours === hours,
                 onChange: bind(() => {
                     data.setRecentHours(hours);
-                    if (typeof popovers.Close === 'function') popovers.Close();
-                }),
-            })));
-    }
-
-    function renderProjectSort(view, props) {
-        const bind = fn => view.Handler(fn);
-        signal.Version();
-        const info = props && props.data || {};
-        const order = data.settings();
-        const current = modeFor(order, info.scope);
-        return ui.col(Object.assign({ key: 'project-sort-panel', w: 180, pad: 4, gap: 2 }, popoverSurface),
-            ['manual', 'updated'].map(mode => ui.radio({
-                key: 'project-sort-' + mode,
-                text: text('sort.' + mode),
-                checked: current === mode,
-                onChange: bind(() => {
-                    data.sort('chats', mode, snapshot ? snapshot.servers : [], info.scope);
                     if (typeof popovers.Close === 'function') popovers.Close();
                 }),
             })));
@@ -1045,10 +1034,7 @@ module.exports = desktop.defineWindow(ctx => {
     }
 
     ctx.AddPopover({ id: 'settings', title: text('settings'), render: renderSettings });
-    ctx.AddPopover({ id: 'settings-sorting', title: text('sort'), render: renderSorting });
-    ctx.AddPopover({ id: 'settings-sort', render: renderSortOptions });
     ctx.AddPopover({ id: 'settings-hours', title: text('activeChats'), render: renderActiveHours });
-    ctx.AddPopover({ id: 'project-sort', title: text('sortChats'), render: renderProjectSort });
     ctx.AddSlot({ id: 'navigator', at: 'sidebar.section', order: 20, render });
     ctx.AddSlot({ id: 'project-picker', at: 'session.header', order: 50, render: renderHeader });
     ctx.AddMenuItem({

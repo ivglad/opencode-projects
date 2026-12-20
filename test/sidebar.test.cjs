@@ -521,17 +521,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(root().nodes[0].nodes[1].label, strings['nav.settings']);
     assert.equal(tree().gap, 10, 'servers use the native section spacing');
 
-    const chooseSort = (kind, mode) => {
-        const options = popoverView(ui, 'settings-sort', { data: { kind } });
-        const radio = options.nodes.find(node => node.key === 'sort-' + kind + '-' + mode);
-        assert.ok(radio, 'missing sorting choice ' + kind + '/' + mode);
-        radio.onChange();
-    };
-    const sort = id => {
-        const [kind, mode] = id.split('/');
-        chooseSort(kind, mode);
-    };
-    // Settings popover renders its own solid native surface with nested sorting and controls.
+    // Settings popover renders its own solid native surface; Sorting opens the native nested menu.
     await root().nodes[0].nodes[1].onPress();
     assert.deepEqual(ui.popoverCalls.at(-1), {
         kind: 'toggle',
@@ -541,9 +531,10 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     const settingsView = popoverView(ui, 'settings');
     assert.deepEqual([settingsView.w, settingsView.radius, settingsView.fill, settingsView.shadow],
         [248, 6, 'surface-1', 'floating'], 'settings popover must own a solid native surface');
-    const sortingRow = findUi(settingsView, node => node.key === 'sorting-row');
-    assert.deepEqual([sortingRow.kind, sortingRow.text, sortingRow.popover, sortingRow.side],
-        ['flyoutRow', strings['nav.sort'], 'settings-sorting', 'right']);
+    const sortingRow = findUi(settingsView, node => node.key === 'settings-sorting-row');
+    assert.deepEqual([sortingRow.kind, sortingRow.role, sortingRow.label, sortingRow.help],
+        ['row', 'button', strings['nav.sort'], strings['nav.sort']]);
+    assert.equal(findUi(sortingRow, node => node.kind === 'icon' && node.value === 'chevron-right') !== null, true);
     const smartRow = findUi(settingsView, node => node.key === 'smart-collapse-row');
     assert.deepEqual([smartRow.kind, smartRow.help], ['row', strings['nav.smartCollapseHelp']]);
     const smartSwitch = findUi(settingsView, node => node.key === 'smart-collapse-switch');
@@ -551,23 +542,23 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
         ['switch', false, strings['nav.smartCollapse'], strings['nav.smartCollapseHelp']]);
     assert.equal(findUi(settingsView, node => node.key === 'active-chats-row'), null,
         'Active chats submenu is hidden while Smart collapse is off');
-    const sortingPanel = popoverView(ui, 'settings-sorting');
-    assert.deepEqual([sortingPanel.w, sortingPanel.fill, sortingPanel.shadow],
-        [200, 'surface-1', 'floating']);
-    assert.deepEqual(sortingPanel.nodes.map(item => [item.text, item.detail, item.popover, item.props.kind]), [
-        [strings['nav.sort.servers'], strings['nav.sort.manual'], 'settings-sort', 'servers'],
-        [strings['nav.sort.projects'], strings['nav.sort.manual'], 'settings-sort', 'projects'],
-        [strings['nav.sort.chats'], strings['nav.sort.updated'], 'settings-sort', 'chats'],
+    ui.setMenu(null);
+    await sortingRow.onPress();
+    const sortingMenu = ui.menus.at(-1);
+    assert.equal(sortingMenu.anchorKey, 'settings-sorting-row');
+    assert.equal(sortingMenu.label, strings['nav.sort']);
+    assert.deepEqual(sortingMenu.items.map(item => [item.id, item.title, item.detail]), [
+        ['servers', strings['nav.sort.servers'], strings['nav.sort.manual']],
+        ['projects', strings['nav.sort.projects'], strings['nav.sort.manual']],
+        ['chats', strings['nav.sort.chats'], strings['nav.sort.updated']],
     ]);
-    const serverOptions = popoverView(ui, 'settings-sort', { data: { kind: 'servers' } });
-    assert.deepEqual([serverOptions.w, serverOptions.fill, serverOptions.shadow],
-        [160, 'surface-1', 'floating']);
-    assert.deepEqual(serverOptions.nodes.map(item => [item.kind, item.text, item.checked]), [
-        ['radio', strings['nav.sort.manual'], true], ['radio', strings['nav.sort.updated'], false],
+    assert.deepEqual(sortingMenu.items[0].children.map(item => [item.title, item.checked]), [
+        [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
     ]);
-    chooseSort('servers', 'updated');
+    const sort = async id => { ui.setMenu(id); await sortingRow.onPress(); };
+    await sort('servers/updated');
     assert.equal(values.ordering.servers, 'updated');
-    chooseSort('servers', 'manual');
+    await sort('servers/manual');
     assert.equal(values.ordering.servers, 'manual');
     const canDrag = node => !!(node.kind === 'dragItem' || node.cursor === 'grab' || node.onDrag || node.onPointerDown || node.nodes?.some(canDrag));
     assert.equal(canDrag(row(0)), false, 'updated chats must have no drag handle');
@@ -732,24 +723,21 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.deepEqual([sortButton.icon, sortButton.label, sortButton.help],
         ['sliders', strings['nav.sortChats'] + ' · Alpha', strings['nav.sortChats'] + ' · Alpha']);
     ui.setMenu(null);
-    sortButton.onPress();
-    assert.deepEqual(ui.popoverCalls.at(-1), {
-        kind: 'open',
-        spec: {
-            id: 'project-sort', anchorKey: 'project-toggle/a', triggerKey: 'project-toggle/a',
-            side: 'right', align: 'start', gap: 4, data: { scope: 'a', name: 'Alpha' },
-        },
-    });
-    let projectSort = popoverView(ui, 'project-sort', { data: { scope: 'a', name: 'Alpha' } });
-    assert.deepEqual([projectSort.w, projectSort.fill, projectSort.shadow], [180, 'surface-1', 'floating']);
-    assert.deepEqual(projectSort.nodes.map(node => [node.text, node.checked]), [
+    await sortButton.onPress();
+    const projectSortMenu = ui.menus.at(-1);
+    assert.equal(projectSortMenu.label, strings['nav.sortChats'] + ' · Alpha');
+    assert.equal(projectSortMenu.anchorKey, 'project-toggle/a');
+    assert.deepEqual(projectSortMenu.items.map(item => [item.id, item.title, item.detail]), [
+        ['chats', strings['nav.sort.chats'], strings['nav.sort.manual']],
+    ]);
+    assert.deepEqual(projectSortMenu.items[0].children.map(item => [item.title, item.checked]), [
         [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
     ]);
-    projectSort.nodes[1].onChange();
+    ui.setMenu('chats/updated');
+    await sortButton.onPress();
     assert.equal(modeFor(values.ordering, 'a'), 'updated');
-    projectSort = popoverView(ui, 'project-sort', { data: { scope: 'a', name: 'Alpha' } });
-    assert.equal(projectSort.nodes[1].checked, true);
-    projectSort.nodes[0].onChange();
+    ui.setMenu('chats/manual');
+    await sortButton.onPress();
     assert.equal(modeFor(values.ordering, 'a'), 'manual');
     const plus = projectActions.nodes.find(node => node.key === 'new-chat/a');
     assert.equal(plus.icon, 'plus');
