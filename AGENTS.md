@@ -22,7 +22,13 @@ OpenCode Desktop sidebar plugin (contract 1.22) in plain CommonJS. There are no 
 
 Run `node --test test/sidebar.test.cjs` after every change. Update the tests when behavior changes, and keep `README.md` in sync with behavior.
 
+## Native UI
+
+Match the installed OpenCode Desktop Stable version's upstream source for sidebar icons, buttons, menus, popovers, dialogs, and controls. Prefer host UI components and native menu hierarchies. Verify visual and pointer behavior in Stable before claiming that it works; mocked tests alone cannot establish visual parity or hover behavior.
+
 ## Commits
+
+Leave development changes uncommitted until the user explicitly approves a commit. Push only when explicitly requested or approved.
 
 Use Conventional Commits in English:
 
@@ -40,8 +46,8 @@ Use Conventional Commits in English:
 `version` in `plugin/plugin.toml` is the only version source. GitHub Releases are tag-driven:
 
 - Do not bump `version` during development or per commit; keep it equal to the latest released tag until a push is ready.
-- Release completed user-visible work before finishing the task. Bump `version` exactly once per push, no matter how many changes or commits are included: collect all pending changes into one `chore(release): X.Y.Z` commit. Never bump per change and never push more than one version bump in a batch.
-- A task is not done until that single version bump, the release commit, the tag and the GitHub Release are pushed to `origin`. Never push user-visible changes without their one release bump.
+- Release only when the user approves a push. Bump `version` exactly once per approved release push, no matter how many changes or commits are included: collect all pending changes into one `chore(release): X.Y.Z` commit. Never bump per change and never push more than one version bump in a batch.
+- Development and local verification do not require a commit, tag, push, or release. Never push user-visible changes without their one release bump.
 - Version parts are integers and may be multi-digit after the first: `1.9.0` is followed by `1.10.0`, not `2.0.0`. Use semver for the whole batch: features bump minor, fixes bump patch; keep `2.0.0` for actual breaking changes.
 - Every `chore(release): X.Y.Z` commit must have a concise body that lists the changes arriving with the release, derived from the included commits and actual changes. Even when many commits are batched, cover them all briefly in the body instead of leaving it empty or writing only the version.
 

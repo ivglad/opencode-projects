@@ -73,7 +73,6 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
     const smart = order.smartCollapse === true;
     const opened = smart && order.smartExpanded || {};
     const smartServersClosed = smart && order.smartCollapsedServers || {};
-    const smartProjectsClosed = smart && order.smartClosed || {};
 
     function addServer(key, name) {
         const serverKey = normalize(key);
@@ -120,7 +119,6 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
             updated: 0,
             mode: modeFor(order, scope),
             closed,
-            fullClosed: smart && closed && smartProjectsClosed[scope] === true,
         };
         projectGroups[project.id] = group;
         server.projects.push(group);
@@ -144,7 +142,6 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
                 updated: 0,
                 mode: modeFor(order, scope),
                 closed,
-                fullClosed: smart && closed && smartProjectsClosed[scope] === true,
                 inbox: true,
             };
         }
@@ -261,7 +258,6 @@ function catalog(store, uuid) {
             lists: Object.assign({}, value.lists),
             smartCollapse: value.smartCollapse !== false,
             smartExpanded: Object.assign({}, value.smartExpanded),
-            smartClosed: Object.assign({}, value.smartClosed),
             smartCollapsedServers: Object.assign({}, value.smartCollapsedServers),
             smartRecentHours: recentHoursOptions.includes(Number(value.smartRecentHours))
                 ? Number(value.smartRecentHours) : 24,
@@ -424,7 +420,6 @@ function catalog(store, uuid) {
         delete order.lists[id];
         if (order.modes) delete order.modes[id];
         if (order.smartExpanded) delete order.smartExpanded[id];
-        if (order.smartClosed) delete order.smartClosed[id];
         ordering.Set(order);
         const next = Object.assign({}, links());
         for (const key of Object.keys(next)) if (next[key] === id) delete next[key];
@@ -440,16 +435,12 @@ function catalog(store, uuid) {
         const order = settings();
         if (order.smartCollapse) {
             const expanded = Object.assign({}, order.smartExpanded);
-            const closed = Object.assign({}, order.smartClosed);
             if (group.closed) {
                 expanded[key] = true;
-                delete closed[key];
             } else {
                 delete expanded[key];
-                closed[key] = true;
             }
             order.smartExpanded = expanded;
-            order.smartClosed = closed;
             ordering.Set(order);
             return;
         }
@@ -498,7 +489,6 @@ function catalog(store, uuid) {
         order.smartCollapse = next;
         if (next) {
             order.smartExpanded = {};
-            order.smartClosed = {};
             order.smartCollapsedServers = {};
         }
         ordering.Set(order);

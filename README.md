@@ -2,38 +2,50 @@
 
 **English** | [Русский](#русский)
 
-![OpenCode Projects preview](assets/preview.png)
+![OpenCode Projects interface overview with sample projects and chats](assets/preview.png)
 
 Sidebar plugin for OpenCode Desktop. Chats are grouped into projects inside each server, giving a clear server → project → chat path. Moving a chat to another project changes its OpenCode project directory through the server API; files on disk stay where they are.
 
-## Benefits
+## Features
 
-- All servers, projects, and chats in one sidebar.
-- Projects per server: create from the server header, rename, delete, and reorder.
-- Manual or Recent sorting for servers, projects, and chats, with per-project chat sorting.
-- Smooth drag-and-drop at every level and a context menu for moving chats within a server.
-- Real project moves through OpenCode's session move API, with a working directory per project.
-- Move or detach chats from OpenCode's native session menu, with project badges on native session rows and a project picker in the session header.
-- Clear statuses: permission requests and questions, errors that clear after viewing, unread replies, and working chats; collapsed sections show the top priority status.
-- Six chats per page with "Load more", JSON export, and English/Russian UI.
+- **Project hierarchy:** organize chats by server and project; create, rename, and delete projects, and collapse servers and projects independently.
+- **Smart collapse:** keep working chats, permission requests, questions, unread replies, errors, pinned chats, the selected chat, and recent chats visible in collapsed projects. Toggle it directly from the sidebar; choose an activity window of 6, 12, 24, 48, or 72 hours.
+- **Pinned chats:** keep important chats visible at the top of their project, even in collapsed projects.
+- **Sorting:** Manual or Recent modes for servers, projects, and chats, with a separate chat sorting override for each project. Recent follows the last completed turn and prioritizes working chats.
+- **Drag-and-drop:** reorder servers, projects, and chats in Manual mode and move chats between projects on the same server.
+- **Real project moves:** move sessions through OpenCode's API, with a working directory for each project. New turns and new chats use that directory.
+- **Session integration:** move or detach chats from OpenCode's native session menu, see project badges in session lists, and choose a project from the session header.
+- **Chat status:** see active work with an animated dot grid, unread replies, errors that clear after viewing, and permission or question indicators. Idle chats display compact age labels; collapsed sections show the highest-priority hidden status.
+- **Chat management:** open, rename, pin, move, hide, delete, and export chats to JSON. Expanded projects display six chats at a time with "Load more".
+- **Native interface:** OpenCode icons, nested menus, theme colors, and dialogs, with English and Russian localization. Project assignments, sorting, pins, and collapse preferences persist across restarts.
 
 ## Installation
 
-Copy `plugin/` into `plugins/opencode-projects/` in the Desktop profile directory. OpenCode Desktop 2.6.4 or newer is required (plugin contract 1.22). Grant `server-write` for chat actions and `workspace-write` for export through the system save dialog.
+Download the ZIP from [GitHub Releases](https://github.com/ivglad/opencode-projects/releases/latest) and extract the `opencode-projects/` folder into the `plugins/` directory of your Desktop profile. For a source installation, copy `plugin/` to `plugins/opencode-projects/`. OpenCode Desktop 2.6.4 or newer is required (plugin contract 1.22). Grant `server-write` for chat actions and `workspace-write` for export through the system save dialog.
 
 ## Usage
 
 Click a server or project name to collapse or expand it; click "Projects" to collapse the panel. The plus button in a server header creates a project in that server, and the plus in the Projects header uses the active server.
 
-**Smart collapse** is toggled by a switch in Settings (enabled by default): servers start open, projects start collapsed, and each collapsed project shows chats with a status (working, waiting for permission or an answer, error, unread), the currently selected chat, pinned chats, and idle chats changed within the configured **Active chats** window (6, 12, 24, 48, or 72 hours; 24 hours by default). Other idle chats stay hidden; the Active chats window applies to smart-collapsed projects, while a manually expanded project shows its full list. Hover the Smart collapse switch or Active chats for a short tooltip. Pin or unpin a chat from its context menu; pinned chats use OpenCode's standard pin icon, never collapse, and sort first. Projects can be expanded manually and servers can be collapsed manually; manually collapsing an expanded project while Smart collapse is on folds it completely, leaving only pinned chats and the selected chat visible. Toggling Smart collapse off and on resets manual server, project expansion and project collapse states, opens all servers and collapses all projects again, while turning it off restores the normal tree. Reopening a project resets its chat page to six.
+### Smart collapse and pins
+
+Smart collapse is enabled by default. Servers start open, projects start collapsed, and the sidebar keeps chats with a status, the selected chat, pinned chats, and recent idle chats visible. Set the **Active chats** window in Settings; the default is 24 hours.
+
+Pin or unpin a chat from its context menu. Pinned chats use OpenCode's standard pin icon, stay visible in collapsed projects, and sort first. Expand a project to see its full history in pages of six; collapse it again to return to the smart view. Servers can still be collapsed manually. Turning Smart collapse off restores normal collapse preferences; turning it back on resets manual server and project overrides.
+
+### Sorting and drag-and-drop
+
+Click the sliders icon or right-click the Projects heading to open Settings. Hover **Sort** to choose Servers, Projects, or Chats, then Manual or Recent. The project sliders button and project context menu set sorting for that project's chats. Recent hides drag handles and uses the last completed turn/idle time; working chats come first. Manual preserves the chosen order.
+
+Toggle Smart collapse using the collapse icon beside Settings or the checked menu item. Both Smart collapse and Active chats have short explanatory text in Settings.
 
 Drag a server icon, folder icon, or chat handle to reorder items in Manual mode. Drop a chat on a project header to make it first. Cross-server moves are blocked; the chat context menu lists projects from the same server.
+
+### Project moves and session integration
 
 Moving a chat to another project by drag-and-drop, the chat menu, or the native session menu really moves it: the plugin calls the server's session move endpoint with the target project's working directory, so later turns run in that project. Busy chats use queue delivery and move after the current turn finishes. If the server rejects the move, the chat stays in its source project. Moving to Unassigned only detaches the chat from the plugin project.
 
 A project's Working directory can be changed from its context menu. For existing projects the plugin picks the chats' shared directory, a clear majority directory, or a directory matching the project name; only truly ambiguous projects ask for it on the first move or new chat. New chats in a project use that directory.
-
-The settings-gear button or right-click on the Projects heading opens **Settings**: hovering (or clicking) **Sorting** opens the native nested menu with Servers, Projects, and Chats choices, each with Manual and Recent options. **Smart collapse** is a switch with a tooltip; clicking its label or the switch toggles it, and while it is enabled **Active chats** opens the 6/12/24/48/72-hour window choice with its own tooltip. A project's hover settings-gear button opens a compact project settings window; hovering its **Sorting** row opens the native nested Chat sorting menu (Manual/Recent) anchored to that row so it stays open while choosing; the project context menu also sets Chat sorting. Recent mode hides drag handles and sorts by the last completed turn/idle time, treating chats that are still working as the freshest; Manual mode keeps the chosen order.
 
 Right-click a session in the native sidebar, tab strip, Home, or session header and choose Move to project or Remove from project. The project chip in the session header opens the same picker and shows Unassigned when the chat has no project. Assigned chats get their project name as a badge in native session lists.
 
@@ -53,34 +65,46 @@ node --test test/sidebar.test.cjs
 
 Плагин боковой панели OpenCode Desktop. Чаты объединяются в проекты внутри серверов, поэтому путь к каждому чату: сервер → проект → чат. Перенос чата в другой проект меняет его рабочий каталог в OpenCode через API сервера; файлы на диске остаются на местах.
 
-### Преимущества
+### Возможности
 
-- Все серверы, проекты и чаты в одной панели.
-- Проекты внутри серверов: создание из заголовка сервера, переименование, удаление и изменение порядка.
-- Ручная сортировка или по недавним для серверов, проектов и чатов; у каждого проекта свой режим сортировки чатов.
-- Плавное перетаскивание на всех уровнях и контекстное меню для переноса чатов внутри сервера.
-- Настоящий перенос чатов через API сессий OpenCode и рабочий каталог у каждого проекта.
-- Перенос и открепление чатов из нативного меню сессии OpenCode, бейджи проектов в нативных строках сессий и выбор проекта в заголовке сессии.
-- Понятные статусы: запрос разрешения и вопрос, ошибка со сбросом после просмотра, непрочитанный ответ и работающий чат; свёрнутые разделы показывают самый важный статус.
-- По шесть чатов на странице с кнопкой «Загрузить ещё», экспорт в JSON и интерфейс на английском и русском.
+- **Иерархия проектов:** чаты распределены по серверам и проектам. Проекты можно создавать, переименовывать, удалять и сворачивать; серверы сворачиваются независимо.
+- **Умное сворачивание:** в свёрнутых проектах видны работающие чаты, запросы разрешения, вопросы, непрочитанные ответы, ошибки, закреплённые, выбранный и недавние чаты. Режим переключается кнопкой в заголовке панели; окно активности настраивается на 6, 12, 24, 48 или 72 часа.
+- **Закрепление чатов:** важные чаты остаются видимыми в начале списка даже в свёрнутом проекте.
+- **Сортировка:** ручной режим и режим «Недавние» для серверов, проектов и чатов; отдельная настройка сортировки чатов каждого проекта. В режиме «Недавние» учитывается время последнего завершённого хода, а работающие чаты идут первыми.
+- **Перетаскивание:** изменение порядка серверов, проектов и чатов в ручном режиме, перенос чатов между проектами одного сервера.
+- **Перенос между проектами:** через API OpenCode с рабочим каталогом каждого проекта. Следующие ходы и новые чаты выполняются в его каталоге.
+- **Интеграция с сессиями:** перенос и открепление чатов из нативного меню сессии, бейджи проектов в списках сессий и выбор проекта в заголовке чата.
+- **Статусы чатов:** работа отмечается анимированной сеткой точек; отдельно видны непрочитанные ответы, ошибки со сбросом после просмотра, запросы разрешения и вопросы. У обычных чатов отображается время последней активности; свёрнутые разделы показывают самый важный скрытый статус.
+- **Управление чатами:** открытие, переименование, закрепление, перенос, скрытие, удаление и экспорт в JSON. В раскрытом проекте показывается по шесть чатов с кнопкой «Загрузить ещё».
+- **Нативный интерфейс:** иконки, вложенные меню, цвета темы и диалоги OpenCode на русском и английском. Привязка чатов к проектам, сортировка, закрепления и настройки сворачивания сохраняются после перезапуска.
 
 ### Установка
 
-Скопируйте `plugin/` в каталог `plugins/opencode-projects/` профиля Desktop. Требуется OpenCode Desktop 2.6.4 или новее (контракт плагина 1.22). Выдайте разрешения `server-write` для действий с чатами и `workspace-write` для экспорта через системный диалог.
+Скачайте ZIP из [GitHub Releases](https://github.com/ivglad/opencode-projects/releases/latest) и распакуйте папку `opencode-projects/` в каталог `plugins/` профиля Desktop. Для установки из исходников скопируйте `plugin/` в `plugins/opencode-projects/`. Требуется OpenCode Desktop 2.6.4 или новее (контракт плагина 1.22). Выдайте разрешения `server-write` для действий с чатами и `workspace-write` для экспорта через системный диалог.
 
 ### Использование
 
 Клик по названию сервера или проекта сворачивает и раскрывает его; клик по «Проекты» сворачивает панель. Кнопка «плюс» в заголовке сервера создаёт проект в этом сервере, а «плюс» в общем заголовке использует активный сервер.
 
-**Умное сворачивание** переключается свитчем в «Настройках» (включено по умолчанию): серверы начинают раскрытыми, проекты — свёрнутыми, а каждый свёрнутый проект показывает чаты со статусами (в работе, ожидает разрешения или ответа, ошибка, непрочитанный ответ), выбранный сейчас чат, закреплённые чаты и обычные чаты, изменённые за выбранное окно **«Активные чаты»** (6, 12, 24, 48 или 72 часа; по умолчанию 24 часа). Остальные обычные чаты скрыты; окно «Активные чаты» действует для умно свёрнутых проектов, а вручную раскрытый проект показывает полный список. При наведении на свитч или «Активные чаты» показывается краткая подсказка. Чат можно закрепить или открепить в контекстном меню; закреплённые чаты используют стандартную иконку закрепления OpenCode, никогда не сворачиваются и идут первыми. Проекты можно раскрывать вручную, а серверы сворачивать вручную; ручное сворачивание раскрытого проекта при включённом умном сворачивании сворачивает его полностью, оставляя видимыми только закреплённые чаты и выбранный чат. Переключение «Умного сворачивания» выключить и включить снова сбрасывает ручные состояния серверов, раскрытия и сворачивания проектов, раскрывает все серверы и сворачивает все проекты заново, а выключение возвращает обычное дерево. Повторное раскрытие проекта снова показывает первые шесть чатов.
+#### Умное сворачивание и закрепление
+
+Умное сворачивание включено по умолчанию. Серверы раскрыты, проекты свёрнуты; в панели остаются чаты со статусами, выбранный, закреплённые и недавние обычные чаты. Период **«Активные чаты»** задаётся в настройках, по умолчанию 24 часа.
+
+Закрепить или открепить чат можно из его контекстного меню. Закреплённые чаты отмечены стандартной иконкой OpenCode, остаются видимыми в свёрнутых проектах и идут первыми. Раскройте проект, чтобы увидеть всю историю по шесть чатов на странице; повторное сворачивание вернёт исходный умный вид. Серверы по-прежнему можно сворачивать вручную. Выключение умного сворачивания возвращает обычные настройки сворачивания, повторное включение сбрасывает ручные переопределения серверов и проектов.
+
+#### Сортировка и перетаскивание
+
+Нажмите кнопку с ползунками или правой кнопкой мыши на заголовок «Проекты». Наведите курсор на **«Сортировка»**, выберите «Серверы», «Проекты» или «Чаты», затем «Вручную» либо «Недавние». Кнопка с ползунками у проекта и его контекстное меню задают сортировку чатов этого проекта. В режиме «Недавние» ручки скрыты, порядок определяется временем последнего завершённого хода; работающие чаты идут первыми. Ручной режим сохраняет выбранный порядок.
+
+Умное сворачивание переключается кнопкой рядом с настройками или пунктом меню с галочкой. Под пунктами «Умное сворачивание» и «Активные чаты» в настройках есть краткие пояснения.
 
 В ручном режиме тяните иконку сервера, иконку папки или ручку чата, чтобы изменить порядок. Бросьте чат на заголовок проекта, чтобы поставить его первым. Перенос между серверами запрещён; контекстное меню чата показывает проекты его сервера.
+
+#### Перенос между проектами и интеграция с сессиями
 
 Перенос чата в другой проект перетаскиванием, через меню чата или нативное меню сессии действительно перемещает его: плагин вызывает endpoint переноса сессии с рабочим каталогом целевого проекта, поэтому следующие ходы выполняются уже в нём. Работающие чаты переносятся с доставкой `queue`, после завершения текущего хода. Если сервер отклонил перенос, чат остаётся в исходном проекте. Перенос в «Без проекта» только открепляет чат от проекта плагина.
 
 Рабочий каталог проекта можно изменить в контекстном меню проекта. Для существующих проектов плагин выбирает общий каталог чатов, явный каталог большинства или каталог, совпадающий с названием проекта; запрос появляется только у действительно неоднозначных проектов при первом переносе или новом чате. Новые чаты в проекте используют этот каталог.
-
-Кнопка с иконкой шестерёнки настроек или правый клик по заголовку «Проекты» открывает **Настройки**: при наведении (или нажатии) на **«Сортировка»** открывается нативное вложенное меню с пунктами «Серверы», «Проекты» и «Чаты» и режимами «Вручную» и «Недавние». **Умное сворачивание** выполнено свитчем с подсказкой; клик по его названию или по свитчу переключает его, а пока оно включено, пункт **«Активные чаты»** с подсказкой открывает выбор окна 6/12/24/48/72 часа. Кнопка с шестерёнкой при наведении на проект открывает компактное окно настроек проекта; при наведении на его пункт **«Сортировка»** открывается нативное вложенное меню сортировки чатов («Вручную» / «Недавние»), привязанное к этому пункту, поэтому не пропадает при выборе; контекстное меню проекта также задаёт сортировку его чатов. В режиме «Недавние» ручки скрыты, порядок идёт по времени последнего завершённого хода: работающие чаты считаются самыми свежими. В ручном режиме сохраняется выбранный порядок.
 
 В нативной боковой панели, полосе вкладок, на Home или в заголовке сессии откройте контекстное меню чата и выберите «Переместить в проект» или «Убрать из проекта». Название проекта в заголовке сессии открывает тот же выбор; для чата без проекта показывается «Без проекта». У чатов из проектов в нативных списках сессий появляется бейдж с названием проекта.
 
