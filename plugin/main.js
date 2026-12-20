@@ -386,6 +386,15 @@ module.exports = desktop.defineWindow(ctx => {
             popovers.Open(Object.assign({ id: 'settings' }, settingsPosition(event)));
         }
 
+        function openProjectSort(group) {
+            const anchorKey = 'project-toggle/' + groupKey(group);
+            popovers.Open({
+                id: 'project-sort', anchorKey, triggerKey: anchorKey,
+                side: 'right', align: 'start', gap: 4,
+                data: { scope: group.scope, name: group.project.name },
+            });
+        }
+
         const heading = ui.row({ h: rowHeight, w: 'full', align: 'center', pr: 4 }, [
             ui.frame({ grow: 1, h: rowHeight, pl: 8, justify: 'center', role: 'button', label: title,
                 onContextMenu: bind(event => openSettings(event)),
@@ -774,7 +783,8 @@ module.exports = desktop.defineWindow(ctx => {
                 props.fill = 'surface-hover';
             }
             props.onContextMenu = bind(event => menu.projectMenu(event, group, servers));
-            const toggle = ui.frame({ direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight, pr: 8,
+            const toggle = ui.frame({ key: 'project-toggle/' + groupKey(group),
+                direction: 'row', align: 'center', grow: 1, minW: 0, h: rowHeight, pr: 8,
                 role: 'button', label: project.name + ' · ' + text(closed ? 'expand' : 'collapse'),
                 onPress: bind(() => { loaded[group.scope] = pageSize; data.toggle(group); }),
             }, header);
@@ -787,7 +797,7 @@ module.exports = desktop.defineWindow(ctx => {
                 controls.push(ui.frame({ revealOnHover: true, pr: 4, shrink: false, gap: 2,
                     direction: 'row', align: 'center' }, [
                     ui.iconButton({ key: sortKey, icon: 'sliders', variant: 'ghost', size: 'small',
-                        label: sortLabel, help: sortLabel, onPress: bind(() => menu.sortChats(group, servers, sortKey)) }),
+                        label: sortLabel, help: sortLabel, onPress: bind(() => openProjectSort(group)) }),
                     ui.iconButton({ key: 'new-chat/' + groupKey(group), icon: 'plus', variant: 'ghost', size: 'small',
                         label: newLabel, help: newLabel, onPress: bind(() => menu.newChat(group)) }),
                 ]));
@@ -991,6 +1001,24 @@ module.exports = desktop.defineWindow(ctx => {
             })));
     }
 
+    function renderProjectSort(view, props) {
+        const bind = fn => view.Handler(fn);
+        signal.Version();
+        const info = props && props.data || {};
+        const order = data.settings();
+        const current = modeFor(order, info.scope);
+        return ui.col(Object.assign({ key: 'project-sort-panel', w: 180, pad: 4, gap: 2 }, popoverSurface),
+            ['manual', 'updated'].map(mode => ui.radio({
+                key: 'project-sort-' + mode,
+                text: text('sort.' + mode),
+                checked: current === mode,
+                onChange: bind(() => {
+                    data.sort('chats', mode, snapshot ? snapshot.servers : [], info.scope);
+                    if (typeof popovers.Close === 'function') popovers.Close();
+                }),
+            })));
+    }
+
     function renderHeader(view, props) {
         const bind = fn => view.Handler(fn);
         signal.Version();
@@ -1020,6 +1048,7 @@ module.exports = desktop.defineWindow(ctx => {
     ctx.AddPopover({ id: 'settings-sorting', title: text('sort'), render: renderSorting });
     ctx.AddPopover({ id: 'settings-sort', render: renderSortOptions });
     ctx.AddPopover({ id: 'settings-hours', title: text('activeChats'), render: renderActiveHours });
+    ctx.AddPopover({ id: 'project-sort', title: text('sortChats'), render: renderProjectSort });
     ctx.AddSlot({ id: 'navigator', at: 'sidebar.section', order: 20, render });
     ctx.AddSlot({ id: 'project-picker', at: 'session.header', order: 50, render: renderHeader });
     ctx.AddMenuItem({

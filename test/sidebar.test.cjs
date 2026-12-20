@@ -732,13 +732,25 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.deepEqual([sortButton.icon, sortButton.label, sortButton.help],
         ['sliders', strings['nav.sortChats'] + ' · Alpha', strings['nav.sortChats'] + ' · Alpha']);
     ui.setMenu(null);
-    await sortButton.onPress();
-    const projectSortMenu = ui.menus.at(-1);
-    assert.equal(projectSortMenu.label, strings['nav.sortChats'] + ' · Alpha');
-    assert.equal(projectSortMenu.anchorKey, 'project-sort/a');
-    assert.deepEqual(projectSortMenu.items.map(item => [item.title, item.checked]), [
+    sortButton.onPress();
+    assert.deepEqual(ui.popoverCalls.at(-1), {
+        kind: 'open',
+        spec: {
+            id: 'project-sort', anchorKey: 'project-toggle/a', triggerKey: 'project-toggle/a',
+            side: 'right', align: 'start', gap: 4, data: { scope: 'a', name: 'Alpha' },
+        },
+    });
+    let projectSort = popoverView(ui, 'project-sort', { data: { scope: 'a', name: 'Alpha' } });
+    assert.deepEqual([projectSort.w, projectSort.fill, projectSort.shadow], [180, 'surface-1', 'floating']);
+    assert.deepEqual(projectSort.nodes.map(node => [node.text, node.checked]), [
         [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
     ]);
+    projectSort.nodes[1].onChange();
+    assert.equal(modeFor(values.ordering, 'a'), 'updated');
+    projectSort = popoverView(ui, 'project-sort', { data: { scope: 'a', name: 'Alpha' } });
+    assert.equal(projectSort.nodes[1].checked, true);
+    projectSort.nodes[0].onChange();
+    assert.equal(modeFor(values.ordering, 'a'), 'manual');
     const plus = projectActions.nodes.find(node => node.key === 'new-chat/a');
     assert.equal(plus.icon, 'plus');
     await Promise.all([plus.onPress(), plus.onPress()]);
