@@ -81,6 +81,16 @@ module.exports = function actions(ctx, data, text) {
         return true;
     }
 
+    async function chatSortMenu(group, servers, anchorKey) {
+        const sortItems = ['manual', 'updated'].map(mode => ({
+            id: 'order/' + mode, title: text('sort.' + mode), checked: group.mode === mode,
+        }));
+        const result = await menus.OpenAsync({
+            anchorKey, label: text('sortChats') + ' · ' + group.project.name, items: sortItems,
+        });
+        if (result && result.startsWith('order/')) data.sort('chats', result.slice(6), servers, group);
+    }
+
     async function projectMenu(event, group, servers) {
         const project = group.project;
         const sortItems = ['manual', 'updated'].map(mode => ({
@@ -379,6 +389,7 @@ module.exports = function actions(ctx, data, text) {
         moveChat: guard(moveChat),
         detachChat: guard(detachChat),
         projectMenu: guard(projectMenu),
+        sortChats: guard(chatSortMenu),
         chatMenu: guard(chatMenu),
         drop: guard(drop),
     };

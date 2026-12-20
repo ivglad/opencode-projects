@@ -25,6 +25,8 @@
   "nav.hours48": "48 hours",
   "nav.hours72": "72 hours",
   "nav.smartCollapse": "Smart collapse",
+  "nav.smartCollapseHelp": "Collapse projects and show chats with statuses, the selected chat, pinned chats, and chats changed within the active window.",
+  "nav.activeChatsHelp": "Idle chats changed within this window stay visible in collapsed projects.",
   "nav.enabled": "Enabled",
   "nav.on": "On",
   "nav.off": "Off",

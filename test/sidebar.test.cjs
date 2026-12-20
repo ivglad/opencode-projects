@@ -65,6 +65,8 @@ function createUi(opts = {}) {
     const owners = [];
     const selects = [];
     const menuItems = [];
+    const popovers = {};
+    const popoverCalls = [];
     const slots = {};
     let now = opts.now || 0;
     let routed = opts.routed ?? null;
@@ -128,6 +130,12 @@ function createUi(opts = {}) {
                 return typeof menuAnswer === 'function' ? menuAnswer(spec) : menuAnswer;
             },
         },
+        Popover: {
+            Open: spec => popoverCalls.push({ kind: 'open', spec }),
+            Toggle: spec => popoverCalls.push({ kind: 'toggle', spec }),
+            Close: () => popoverCalls.push({ kind: 'close' }),
+            IsOpen: () => false,
+        },
         Toast: { Error: (...args) => errors.push(args) },
         Server: {
             EncodeUri: encodeURIComponent,
@@ -152,6 +160,7 @@ function createUi(opts = {}) {
         AddSlot: value => { slots[value.id] = value; },
         AddCommand() {},
         AddMenuItem: value => { menuItems.push(value); },
+        AddPopover: value => { popovers[value.id] = value; },
     };
     const ui = new Proxy({}, {
         get: (_, kind) => (a, b) => ['text', 'icon'].includes(kind)
@@ -165,6 +174,7 @@ function createUi(opts = {}) {
         setTimeoutStub, clearTimeoutStub);
     return {
         values, chats, services, requests, errors, opened, menus, timers, owners, selects, menuItems, slots,
+        popovers, popoverCalls,
         render: () => slots.navigator.render({ Handler: fn => fn }),
         renderHeader: props => slots['project-picker'].render({ Handler: fn => fn }, props),
         advance, settle,
@@ -189,6 +199,12 @@ function boxes(node, fill) {
         for (const child of current.nodes || []) walk(child);
     })(node);
     return found;
+}
+
+function popoverView(ui, id, props = {}) {
+    const spec = ui.popovers[id];
+    assert.ok(spec, 'missing popover ' + id);
+    return spec.render({ Handler: fn => fn }, props);
 }
 
 function findUi(node, predicate) {
@@ -505,43 +521,48 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(root().nodes[0].nodes[1].label, strings['nav.settings']);
     assert.equal(tree().gap, 10, 'servers use the native section spacing');
 
-    const sort = async id => { ui.setMenu(id); await root().nodes[0].nodes[1].onPress(); };
-    // Native settings menu holds nested sorting, Smart collapse and Active chats rows.
-    ui.setMenu(null);
+    const chooseSort = (kind, mode) => {
+        const options = popoverView(ui, 'settings-sort', { data: { kind } });
+        const radio = options.nodes.find(node => node.key === 'sort-' + kind + '-' + mode);
+        assert.ok(radio, 'missing sorting choice ' + kind + '/' + mode);
+        radio.onChange();
+    };
+    const sort = id => {
+        const [kind, mode] = id.split('/');
+        chooseSort(kind, mode);
+    };
+    // Settings popover holds nested sorting and the Smart collapse switch.
     await root().nodes[0].nodes[1].onPress();
-    const settingsMenu = ui.menus.at(-1);
-    assert.equal(settingsMenu.label, strings['nav.settings']);
-    assert.equal(settingsMenu.items[0].id, 'sorting');
-    assert.equal(settingsMenu.items[0].title, strings['nav.sort']);
-    const sortingMenu = settingsMenu.items[0].children;
-    assert.deepEqual(sortingMenu.map(item => [item.title, item.detail]), [
-        [strings['nav.sort.servers'], strings['nav.sort.manual']],
-        [strings['nav.sort.projects'], strings['nav.sort.manual']],
-        [strings['nav.sort.chats'], strings['nav.sort.updated']],
-    ]);
-    assert.equal(settingsMenu.items[1].kind, 'separator');
-    const smartMenu = settingsMenu.items[2];
-    assert.deepEqual([smartMenu.id, smartMenu.title, smartMenu.detail],
-        ['smart-menu', strings['nav.smartCollapse'], strings['nav.off']]);
-    assert.deepEqual(smartMenu.children[0], {
-        id: 'smart-collapse', title: strings['nav.enabled'], checked: false,
+    assert.deepEqual(ui.popoverCalls.at(-1), {
+        kind: 'toggle',
+        spec: { id: 'settings', anchorKey: 'sorting', triggerKey: 'sorting', side: 'right', align: 'start', gap: 4 },
     });
-    assert.equal(smartMenu.children[1].kind, 'separator');
-    const activeMenu = smartMenu.children[2];
-    assert.deepEqual([activeMenu.id, activeMenu.title, activeMenu.detail],
-        ['recent-hours', strings['nav.activeChats'], strings['nav.hours24']]);
-    assert.deepEqual(activeMenu.children.map(item => [item.title, item.checked]), [
-        [strings['nav.hours6'], false], [strings['nav.hours12'], false],
-        [strings['nav.hours24'], true], [strings['nav.hours48'], false], [strings['nav.hours72'], false],
+    assert.equal(ui.popovers.settings.title, strings['nav.settings']);
+    assert.equal(ui.popovers.settings.width, 248);
+    const settingsView = popoverView(ui, 'settings');
+    const sortingRow = findUi(settingsView, node => node.key === 'sorting-row');
+    assert.deepEqual([sortingRow.kind, sortingRow.text, sortingRow.popover, sortingRow.side],
+        ['flyoutRow', strings['nav.sort'], 'settings-sorting', 'right']);
+    const smartRow = findUi(settingsView, node => node.key === 'smart-collapse-row');
+    assert.deepEqual([smartRow.kind, smartRow.help], ['row', strings['nav.smartCollapseHelp']]);
+    const smartSwitch = findUi(settingsView, node => node.key === 'smart-collapse-switch');
+    assert.deepEqual([smartSwitch.kind, smartSwitch.checked, smartSwitch.label, smartSwitch.help],
+        ['switch', false, strings['nav.smartCollapse'], strings['nav.smartCollapseHelp']]);
+    assert.equal(findUi(settingsView, node => node.key === 'active-chats-row'), null,
+        'Active chats submenu is hidden while Smart collapse is off');
+    const sortingPanel = popoverView(ui, 'settings-sorting');
+    assert.deepEqual(sortingPanel.nodes.map(item => [item.text, item.detail, item.popover, item.props.kind]), [
+        [strings['nav.sort.servers'], strings['nav.sort.manual'], 'settings-sort', 'servers'],
+        [strings['nav.sort.projects'], strings['nav.sort.manual'], 'settings-sort', 'projects'],
+        [strings['nav.sort.chats'], strings['nav.sort.updated'], 'settings-sort', 'chats'],
     ]);
-    assert.deepEqual(sortingMenu[0].children.map(item => [item.title, item.checked]), [
-        [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
+    const serverOptions = popoverView(ui, 'settings-sort', { data: { kind: 'servers' } });
+    assert.deepEqual(serverOptions.nodes.map(item => [item.kind, item.text, item.checked]), [
+        ['radio', strings['nav.sort.manual'], true], ['radio', strings['nav.sort.updated'], false],
     ]);
-    ui.setMenu('servers/updated');
-    await root().nodes[0].nodes[1].onPress();
+    chooseSort('servers', 'updated');
     assert.equal(values.ordering.servers, 'updated');
-    ui.setMenu('servers/manual');
-    await root().nodes[0].nodes[1].onPress();
+    chooseSort('servers', 'manual');
     assert.equal(values.ordering.servers, 'manual');
     const canDrag = node => !!(node.kind === 'dragItem' || node.cursor === 'grab' || node.onDrag || node.onPointerDown || node.nodes?.some(canDrag));
     assert.equal(canDrag(row(0)), false, 'updated chats must have no drag handle');
@@ -582,7 +603,8 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
         assert.equal(tail(1).value, undefined);
     }
     header().onPress();
-    assert.equal(group().nodes.length, 1);
+    assert.equal(group().nodes.length, 2);
+    assert.equal(rowWrappers().length, 1, 'selected chat remains visible when the project is collapsed');
     assert.equal(header().nodes.at(-1).fill, 'status-danger');
     header().onPress();
     // Reopening resets the page to six chats; Load more adds six at a time.
@@ -620,6 +642,8 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(title(1).value, 'Topic 3');
     drag(1, 3, 'after');
     await sort('projects/manual');
+    ui.setRouted(null);
+    ui.fireRouted(null);
     values.folders.push({ id: 'b', name: 'Beta', serverId: 'wsl' }, { id: 'c', name: 'Gamma', serverId: 'wsl' });
     values.collapsed = { a: true, b: true, c: true };
     const folders = () => groups();
@@ -696,8 +720,20 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
         return { ok: true, json: { data: { id: 'fresh' } } };
     };
     header().onPress();
-    const plus = group().nodes[0].nodes[0].nodes[2].nodes[0];
-    assert.equal(group().nodes[0].nodes[0].nodes[2].revealOnHover, true);
+    const projectActions = group().nodes[0].nodes[0].nodes[2];
+    assert.equal(projectActions.revealOnHover, true);
+    const sortButton = projectActions.nodes.find(node => node.key === 'project-sort/a');
+    assert.deepEqual([sortButton.icon, sortButton.label, sortButton.help],
+        ['sliders', strings['nav.sortChats'] + ' · Alpha', strings['nav.sortChats'] + ' · Alpha']);
+    ui.setMenu(null);
+    await sortButton.onPress();
+    const projectSortMenu = ui.menus.at(-1);
+    assert.equal(projectSortMenu.label, strings['nav.sortChats'] + ' · Alpha');
+    assert.equal(projectSortMenu.anchorKey, 'project-sort/a');
+    assert.deepEqual(projectSortMenu.items.map(item => [item.title, item.checked]), [
+        [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
+    ]);
+    const plus = projectActions.nodes.find(node => node.key === 'new-chat/a');
     assert.equal(plus.icon, 'plus');
     await Promise.all([plus.onPress(), plus.onPress()]);
     assert.deepEqual(ui.requests.slice(2), [
@@ -912,19 +948,21 @@ test('smart collapse opens servers once and keeps status or selected chats', asy
     assert.equal(values.ordering.smartExpanded.a, undefined);
     assert.equal(values.ordering.smartClosed.a, true, 'manual collapse is remembered');
     assert.ok(header().label.endsWith(strings['nav.expand']));
-    assert.deepEqual(rows().map(rowTitle), [],
-        'manual collapse hides every chat except pinned ones');
+    assert.deepEqual(rows().map(rowTitle), ['Selected idle'],
+        'manual collapse keeps the selected chat but hides all other chats');
     assert.equal(header().nodes.length, 2, 'fully collapsed project keeps its status badge');
     assert.equal(header().nodes.at(-1).fill, 'status-warning');
 
-    // Toggling the nested option resets manual expansion and collapse states.
-    ui.setMenu('smart-collapse');
-    await root().nodes[0].nodes[1].onPress();
+    // Toggling the Smart collapse switch resets manual expansion and collapse states.
+    const smartSwitch = findUi(popoverView(ui, 'settings'), node => node.key === 'smart-collapse-switch');
+    smartSwitch.onChange({ checked: false });
     assert.equal(values.ordering.smartCollapse, false);
     assert.equal(srv().nodes[1].key, 'server-closed/wsl', 'disabling restores stored server collapse');
     assert.equal(serverToggle().onPress instanceof Function, true);
-    ui.setMenu('smart-collapse');
-    await root().nodes[0].nodes[1].onPress();
+    const disabledSettings = popoverView(ui, 'settings');
+    assert.equal(findUi(disabledSettings, node => node.key === 'active-chats-row'), null,
+        'Active chats submenu is unavailable while Smart collapse is off');
+    smartSwitch.onChange({ checked: true });
     assert.equal(values.ordering.smartCollapse, true);
     assert.deepEqual(values.ordering.smartExpanded, {}, 're-enabling collapses every project again');
     assert.deepEqual(values.ordering.smartClosed, {}, 're-enabling resets manual project collapse');
@@ -946,7 +984,7 @@ test('smart collapse opens servers once and keeps status or selected chats', asy
     assert.equal(values.ordering.smartExpanded.a, true);
     header().onPress();
     assert.equal(values.ordering.smartClosed.a, true);
-    assert.deepEqual(rows().map(rowTitle), [], 'manual collapse also hides the selected idle chat');
+    assert.deepEqual(rows().map(rowTitle), ['Idle 0'], 'manual collapse keeps only the selected chat');
     assert.equal(serverToggle().onPress instanceof Function, true);
 });
 
@@ -977,16 +1015,19 @@ test('smart collapse shows recently changed idle chats within configured hours',
     assert.equal(catalog(memory({}), () => 'id').settings().smartRecentHours, 24);
     assert.deepEqual(titles(), ['Busy old', 'Recent 20', 'Recent 5', 'Recent 8', 'Selected old']);
 
-    ui.setMenu(null);
-    await root().nodes[0].nodes[1].onPress();
-    const smartMenu = ui.menus.at(-1).items.find(item => item.id === 'smart-menu');
-    assert.equal(smartMenu.detail, strings['nav.on']);
-    const activeMenu = smartMenu.children.find(item => item.id === 'recent-hours');
-    assert.equal(activeMenu.title, strings['nav.activeChats']);
-    assert.equal(activeMenu.detail, strings['nav.hours24']);
-    assert.deepEqual(activeMenu.children.map(item => [item.title, item.checked]), [
-        [strings['nav.hours6'], false], [strings['nav.hours12'], false],
-        [strings['nav.hours24'], true], [strings['nav.hours48'], false], [strings['nav.hours72'], false],
+    const settingsView = popoverView(ui, 'settings');
+    const smartSwitch = findUi(settingsView, node => node.key === 'smart-collapse-switch');
+    assert.equal(smartSwitch.checked, true);
+    const activeRow = findUi(settingsView, node => node.key === 'active-chats-row');
+    assert.deepEqual([activeRow.kind, activeRow.text, activeRow.detail, activeRow.popover, activeRow.help], [
+        'flyoutRow', strings['nav.activeChats'], strings['nav.hours24'], 'settings-hours',
+        strings['nav.activeChatsHelp'],
+    ]);
+    const hoursView = popoverView(ui, 'settings-hours');
+    assert.deepEqual(hoursView.nodes.map(item => [item.kind, item.text, item.checked]), [
+        ['radio', strings['nav.hours6'], false], ['radio', strings['nav.hours12'], false],
+        ['radio', strings['nav.hours24'], true], ['radio', strings['nav.hours48'], false],
+        ['radio', strings['nav.hours72'], false],
     ]);
     const expected = {
         6: ['Busy old', 'Recent 5', 'Selected old'],
@@ -996,12 +1037,17 @@ test('smart collapse shows recently changed idle chats within configured hours',
         72: ['Busy old', 'Recent 20', 'Recent 40', 'Recent 5', 'Recent 60', 'Recent 8', 'Selected old'],
     };
     for (const hours of [6, 12, 24, 48, 72]) {
-        ui.setMenu('recent/' + hours);
-        await root().nodes[0].nodes[1].onPress();
+        hoursView.nodes.find(item => item.key === 'hours-' + hours).onChange();
         assert.equal(values.ordering.smartRecentHours, hours);
         assert.deepEqual(titles(), expected[hours].sort());
     }
     assert.equal(catalog(memory(values), () => 'id').settings().smartRecentHours, 72);
+
+    // Switching Smart collapse off hides the Active chats submenu.
+    smartSwitch.onChange({ checked: false });
+    const switchedOff = popoverView(ui, 'settings');
+    assert.equal(findUi(switchedOff, node => node.key === 'smart-collapse-switch').checked, false);
+    assert.equal(findUi(switchedOff, node => node.key === 'active-chats-row'), null);
 });
 
 test('pinned chats use the standard pin action and never collapse', async () => {
@@ -1054,10 +1100,9 @@ test('pinned chats use the standard pin action and never collapse', async () => 
     assert.equal(values.pinned[address(chats[2])], undefined);
     assert.deepEqual(titles(), [], 'unpinned chat disappears from manually collapsed project');
 
-    ui.setMenu('smart-collapse');
-    await root().nodes[0].nodes[1].onPress();
-    ui.setMenu('smart-collapse');
-    await root().nodes[0].nodes[1].onPress();
+    const pinSwitch = findUi(popoverView(ui, 'settings'), node => node.key === 'smart-collapse-switch');
+    pinSwitch.onChange({ checked: false });
+    pinSwitch.onChange({ checked: true });
     assert.deepEqual(values.ordering.smartClosed, {}, 'toggling resets manual collapse');
     assert.deepEqual(titles(), ['Busy', 'Recent normal'], 'smart view returns after reset');
 });
@@ -1299,7 +1344,8 @@ test('real moves call session.move with queue and keep assignments on failure', 
     assert.equal(values.folders.find(folder => folder.id === 'c').directory, '/work/gamma2');
 
     // New chats use the project's bound directory instead of another chat's directory.
-    const plus = groups().find(node => node.key === 'group/c').nodes[0].nodes[0].nodes[2].nodes[0];
+    const plus = groups().find(node => node.key === 'group/c')
+        .nodes[0].nodes[0].nodes[2].nodes.find(node => node.key === 'new-chat/c');
     await plus.onPress();
     assert.deepEqual(ui.requests.find(request => request[0] === 'POST' && request[1] === '/api/session'), [
         'POST', '/api/session', { location: { directory: '/work/gamma2' } },
