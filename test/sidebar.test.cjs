@@ -517,7 +517,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(serverRow().nodes[1].nodes[0].tracking, 0);
     assert.equal(serverRow().nodes[1].gap, 8);
     assert.equal(srv().nodes[1].pl, 0, 'projects align with server separators');
-    assert.equal(root().nodes[0].nodes[1].icon, 'sliders');
+    assert.equal(root().nodes[0].nodes[1].icon, 'settings-gear');
     assert.equal(root().nodes[0].nodes[1].label, strings['nav.settings']);
     assert.equal(tree().gap, 10, 'servers use the native section spacing');
 
@@ -537,13 +537,20 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(findUi(sortingRow, node => node.kind === 'icon' && node.value === 'chevron-right') !== null, true);
     const smartRow = findUi(settingsView, node => node.key === 'smart-collapse-row');
     assert.deepEqual([smartRow.kind, smartRow.help], ['row', strings['nav.smartCollapseHelp']]);
+    const smartLabel = findUi(settingsView, node => node.key === 'smart-collapse-label-button');
+    assert.equal(smartLabel.kind, 'frame', 'the Smart collapse label itself is a toggle target');
+    smartLabel.onPress();
+    assert.equal(values.ordering.smartCollapse, true);
+    smartLabel.onPress();
+    assert.equal(values.ordering.smartCollapse, false);
     const smartSwitch = findUi(settingsView, node => node.key === 'smart-collapse-switch');
     assert.deepEqual([smartSwitch.kind, smartSwitch.checked, smartSwitch.label, smartSwitch.help],
         ['switch', false, strings['nav.smartCollapse'], strings['nav.smartCollapseHelp']]);
     assert.equal(findUi(settingsView, node => node.key === 'active-chats-row'), null,
         'Active chats submenu is hidden while Smart collapse is off');
+    assert.equal(sortingRow.onHover instanceof Function, true, 'hovering Sorting opens the nested menu');
     ui.setMenu(null);
-    await sortingRow.onPress();
+    await sortingRow.onHover({ entered: true });
     const sortingMenu = ui.menus.at(-1);
     assert.equal(sortingMenu.anchorKey, 'settings-sorting-row');
     assert.equal(sortingMenu.label, strings['nav.sort']);
@@ -555,7 +562,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.deepEqual(sortingMenu.items[0].children.map(item => [item.title, item.checked]), [
         [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
     ]);
-    const sort = async id => { ui.setMenu(id); await sortingRow.onPress(); };
+    const sort = async id => { ui.setMenu(id); await sortingRow.onHover({ entered: true }); };
     await sort('servers/updated');
     assert.equal(values.ordering.servers, 'updated');
     await sort('servers/manual');
@@ -721,12 +728,24 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(projectActions.direction, 'row', 'sort and plus buttons stay in one row');
     const sortButton = projectActions.nodes.find(node => node.key === 'project-sort/a');
     assert.deepEqual([sortButton.icon, sortButton.label, sortButton.help],
-        ['sliders', strings['nav.sortChats'] + ' · Alpha', strings['nav.sortChats'] + ' · Alpha']);
-    ui.setMenu(null);
+        ['settings-gear', strings['nav.sortChats'] + ' · Alpha', strings['nav.sortChats'] + ' · Alpha']);
     await sortButton.onPress();
+    assert.deepEqual(ui.popoverCalls.at(-1), {
+        kind: 'open',
+        spec: {
+            id: 'project-settings', anchorKey: 'project-toggle/a', triggerKey: 'project-toggle/a',
+            side: 'right', align: 'start', gap: 4, data: { scope: 'a', name: 'Alpha' },
+        },
+    });
+    const projectSettings = popoverView(ui, 'project-settings', { data: { scope: 'a', name: 'Alpha' } });
+    assert.deepEqual([projectSettings.w, projectSettings.fill, projectSettings.shadow], [200, 'surface-1', 'floating']);
+    const projectSortingRow = findUi(projectSettings, node => node.key === 'project-sorting-row');
+    assert.deepEqual([projectSortingRow.kind, projectSortingRow.label], ['row', strings['nav.sort']]);
+    ui.setMenu(null);
+    await projectSortingRow.onHover({ entered: true });
     const projectSortMenu = ui.menus.at(-1);
     assert.equal(projectSortMenu.label, strings['nav.sortChats'] + ' · Alpha');
-    assert.equal(projectSortMenu.anchorKey, 'project-toggle/a');
+    assert.equal(projectSortMenu.anchorKey, 'project-sorting-row');
     assert.deepEqual(projectSortMenu.items.map(item => [item.id, item.title, item.detail]), [
         ['chats', strings['nav.sort.chats'], strings['nav.sort.manual']],
     ]);
@@ -734,10 +753,10 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
         [strings['nav.sort.manual'], true], [strings['nav.sort.updated'], false],
     ]);
     ui.setMenu('chats/updated');
-    await sortButton.onPress();
+    await projectSortingRow.onHover({ entered: true });
     assert.equal(modeFor(values.ordering, 'a'), 'updated');
     ui.setMenu('chats/manual');
-    await sortButton.onPress();
+    await projectSortingRow.onPress();
     assert.equal(modeFor(values.ordering, 'a'), 'manual');
     const plus = projectActions.nodes.find(node => node.key === 'new-chat/a');
     assert.equal(plus.icon, 'plus');

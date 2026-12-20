@@ -386,26 +386,13 @@ module.exports = desktop.defineWindow(ctx => {
             popovers.Open(Object.assign({ id: 'settings' }, settingsPosition(event)));
         }
 
-        async function openProjectSort(group) {
+        function openProjectSettings(group) {
             const anchorKey = 'project-toggle/' + groupKey(group);
-            const mode = group.mode;
-            const picked = await ctx.GetService('Menu').OpenAsync({
-                anchorKey,
-                label: text('sortChats') + ' · ' + group.project.name,
-                items: [{
-                    id: 'chats',
-                    title: text('sort.chats'),
-                    detail: text('sort.' + mode),
-                    children: ['manual', 'updated'].map(choice => ({
-                        id: 'chats/' + choice,
-                        title: text('sort.' + choice),
-                        checked: mode === choice,
-                    })),
-                }],
+            popovers.Open({
+                id: 'project-settings', anchorKey, triggerKey: anchorKey,
+                side: 'right', align: 'start', gap: 4,
+                data: { scope: group.scope, name: group.project.name },
             });
-            if (picked && picked.startsWith('chats/')) {
-                data.sort('chats', picked.slice(6), servers, group.scope);
-            }
         }
 
         const heading = ui.row({ h: rowHeight, w: 'full', align: 'center', pr: 4 }, [
@@ -414,7 +401,7 @@ module.exports = desktop.defineWindow(ctx => {
                 onPress: bind(() => { minimized = !minimized; redraw(); }) }, [
                 ui.text(title, { size: 13, weight: 530, lineHeight: 16, color: 'text-muted' }),
             ]),
-            ui.iconButton({ key: 'sorting', icon: 'sliders', variant: 'ghost', size: 'small',
+            ui.iconButton({ key: 'sorting', icon: 'settings-gear', variant: 'ghost', size: 'small',
                 label: text('settings'), help: text('settings'), onPress: bind(() => toggleSettings()) }),
             ui.iconButton({ key: 'new-project', icon: 'plus', variant: 'ghost', size: 'small', label: text('create'),
                 onPress: bind(() => { minimized = false; redraw(); menu.create(activeServerKey()); }) }),
@@ -809,8 +796,8 @@ module.exports = desktop.defineWindow(ctx => {
                 const newLabel = text('newChat') + ' · ' + project.name;
                 controls.push(ui.frame({ revealOnHover: true, pr: 4, shrink: false, gap: 2,
                     direction: 'row', align: 'center' }, [
-                    ui.iconButton({ key: sortKey, icon: 'sliders', variant: 'ghost', size: 'small',
-                        label: sortLabel, help: sortLabel, onPress: bind(() => openProjectSort(group)) }),
+                    ui.iconButton({ key: sortKey, icon: 'settings-gear', variant: 'ghost', size: 'small',
+                        label: sortLabel, help: sortLabel, onPress: bind(() => openProjectSettings(group)) }),
                     ui.iconButton({ key: 'new-chat/' + groupKey(group), icon: 'plus', variant: 'ghost', size: 'small',
                         label: newLabel, help: newLabel, onPress: bind(() => menu.newChat(group)) }),
                 ]));
@@ -932,26 +919,77 @@ module.exports = desktop.defineWindow(ctx => {
     }
 
     const popoverSurface = Object.freeze({ radius: 6, fill: 'surface-1', shadow: 'floating' });
+    let sortingMenuOpen = false;
+    let projectSortMenuOpen = false;
 
     async function openSortingMenu() {
-        const order = data.settings();
-        const items = ['servers', 'projects', 'chats'].map(kind => ({
-            id: kind,
-            title: text('sort.' + kind),
-            detail: text('sort.' + order[kind]),
-            children: ['manual', 'updated'].map(mode => ({
-                id: kind + '/' + mode,
-                title: text('sort.' + mode),
-                checked: order[kind] === mode,
-            })),
-        }));
-        const picked = await ctx.GetService('Menu').OpenAsync({
-            anchorKey: 'settings-sorting-row', label: text('sort'), items,
-        });
-        if (!picked) return;
-        const [kind, mode] = picked.split('/');
-        data.sort(kind, mode, snapshot ? snapshot.servers : []);
-        if (typeof popovers.Close === 'function') popovers.Close();
+        if (sortingMenuOpen) return;
+        sortingMenuOpen = true;
+        try {
+            const order = data.settings();
+            const items = ['servers', 'projects', 'chats'].map(kind => ({
+                id: kind,
+                title: text('sort.' + kind),
+                detail: text('sort.' + order[kind]),
+                children: ['manual', 'updated'].map(mode => ({
+                    id: kind + '/' + mode,
+                    title: text('sort.' + mode),
+                    checked: order[kind] === mode,
+                })),
+            }));
+            const picked = await ctx.GetService('Menu').OpenAsync({
+                anchorKey: 'settings-sorting-row', label: text('sort'), items,
+            });
+            if (!picked) return;
+            const [kind, mode] = picked.split('/');
+            data.sort(kind, mode, snapshot ? snapshot.servers : []);
+            if (typeof popovers.Close === 'function') popovers.Close();
+        } finally {
+            sortingMenuOpen = false;
+        }
+    }
+
+    async function openProjectSortMenu(info) {
+        if (projectSortMenuOpen) return;
+        projectSortMenuOpen = true;
+        try {
+            const order = data.settings();
+            const mode = modeFor(order, info.scope);
+            const picked = await ctx.GetService('Menu').OpenAsync({
+                anchorKey: 'project-sorting-row',
+                label: text('sortChats') + ' · ' + info.name,
+                items: [{
+                    id: 'chats',
+                    title: text('sort.chats'),
+                    detail: text('sort.' + mode),
+                    children: ['manual', 'updated'].map(choice => ({
+                        id: 'chats/' + choice,
+                        title: text('sort.' + choice),
+                        checked: mode === choice,
+                    })),
+                }],
+            });
+            if (picked && picked.startsWith('chats/')) {
+                data.sort('chats', picked.slice(6), snapshot ? snapshot.servers : [], info.scope);
+                if (typeof popovers.Close === 'function') popovers.Close();
+            }
+        } finally {
+            projectSortMenuOpen = false;
+        }
+    }
+
+    function settingsLinkRow(key, label, bind, activate) {
+        return ui.row({
+            key, w: 'full', h: 28, pl: 12, pr: 6, gap: 8,
+            align: 'center', radius: 4, hover: 'surface-hover', role: 'button',
+            label, help: label,
+            onHover: bind(event => event && event.entered ? activate() : undefined),
+            onPress: bind(() => activate()),
+        }, [
+            ui.text(label, { key: key + '-label', size: 13, weight: 440, lineHeight: 16,
+                color: 'text-base', grow: 1, minW: 0, noWrap: true, truncate: true }),
+            ui.icon('chevron-right', { key: key + '-chevron', size: 16, color: 'icon-muted' }),
+        ]);
     }
 
     function renderSettings(view) {
@@ -959,22 +997,20 @@ module.exports = desktop.defineWindow(ctx => {
         signal.Version();
         const order = data.settings();
         const rows = [
-            ui.row({
-                key: 'settings-sorting-row', w: 'full', h: 28, pl: 12, pr: 6, gap: 8,
-                align: 'center', radius: 4, hover: 'surface-hover', role: 'button',
-                label: text('sort'), help: text('sort'), onPress: bind(openSortingMenu),
-            }, [
-                ui.text(text('sort'), { key: 'settings-sorting-label', size: 13, weight: 440, lineHeight: 16,
-                    color: 'text-base', grow: 1, minW: 0, noWrap: true, truncate: true }),
-                ui.icon('chevron-right', { key: 'settings-sorting-chevron', size: 16, color: 'icon-muted' }),
-            ]),
+            settingsLinkRow('settings-sorting-row', text('sort'), bind, openSortingMenu),
             ui.divider({ key: 'settings-divider' }),
             ui.row({
                 key: 'smart-collapse-row', w: 'full', h: 32, px: 8, gap: 8, align: 'center',
                 role: 'group', label: text('smartCollapse'), help: text('smartCollapseHelp'),
             }, [
-                ui.text(text('smartCollapse'), { key: 'smart-collapse-label', size: 13, color: 'text-base',
-                    grow: 1, minW: 0, noWrap: true, truncate: true }),
+                ui.frame({
+                    key: 'smart-collapse-label-button', grow: 1, minW: 0, h: 32, justify: 'center',
+                    role: 'button', label: text('smartCollapse'), help: text('smartCollapseHelp'),
+                    onPress: bind(() => data.setSmartCollapse(!data.settings().smartCollapse)),
+                }, [
+                    ui.text(text('smartCollapse'), { key: 'smart-collapse-label', size: 13, color: 'text-base',
+                        minW: 0, noWrap: true, truncate: true }),
+                ]),
                 ui.switch({
                     key: 'smart-collapse-switch', checked: !!order.smartCollapse,
                     label: text('smartCollapse'), help: text('smartCollapseHelp'),
@@ -1008,6 +1044,15 @@ module.exports = desktop.defineWindow(ctx => {
             })));
     }
 
+    function renderProjectSettings(view, props) {
+        const bind = fn => view.Handler(fn);
+        signal.Version();
+        const info = props && props.data || {};
+        return ui.col(Object.assign({ key: 'project-settings-panel', w: 200, pad: 4, gap: 2 }, popoverSurface), [
+            settingsLinkRow('project-sorting-row', text('sort'), bind, () => openProjectSortMenu(info)),
+        ]);
+    }
+
     function renderHeader(view, props) {
         const bind = fn => view.Handler(fn);
         signal.Version();
@@ -1035,6 +1080,7 @@ module.exports = desktop.defineWindow(ctx => {
 
     ctx.AddPopover({ id: 'settings', title: text('settings'), render: renderSettings });
     ctx.AddPopover({ id: 'settings-hours', title: text('activeChats'), render: renderActiveHours });
+    ctx.AddPopover({ id: 'project-settings', title: text('sortChats'), render: renderProjectSettings });
     ctx.AddSlot({ id: 'navigator', at: 'sidebar.section', order: 20, render });
     ctx.AddSlot({ id: 'project-picker', at: 'session.header', order: 50, render: renderHeader });
     ctx.AddMenuItem({
