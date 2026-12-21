@@ -15,7 +15,7 @@ Sidebar plugin for OpenCode Desktop. Chats are grouped into projects inside each
 - **Drag-and-drop:** reorder servers, projects, and chats in Manual mode and move chats between manually sorted projects on the same server.
 - **Real project moves:** move sessions through OpenCode's API, with a working directory for each project. New turns and new chats use that directory.
 - **Session integration:** move or detach chats from OpenCode's native session menu, see project badges in session lists, and choose a project from the session header.
-- **Chat status:** see active work with an animated dot grid, unread replies, errors that clear after viewing, and permission or question indicators. Idle chats display compact age labels; collapsed sections show the highest-priority hidden status.
+- **Chat status:** see active work with an animated dot grid, unread replies, errors that clear after viewing, and permission or question indicators. Completion and viewing events refresh status on the affected server without waiting for other servers. Status indicators take precedence over compact age labels; collapsed sections show the highest-priority hidden status.
 - **Chat management:** open, rename, pin, move, hide, delete, and export chats to JSON. Expanded projects display six chats at a time with "Load more".
 - **Native interface:** OpenCode icons, nested menus, theme colors, and dialogs, with English and Russian localization. Project assignments, sorting, pins, and collapse preferences persist across restarts.
 
@@ -74,7 +74,7 @@ node --test test/sidebar.test.cjs
 - **Перетаскивание:** изменение порядка серверов, проектов и чатов в ручном режиме, перенос чатов между проектами одного сервера с ручной сортировкой.
 - **Перенос между проектами:** через API OpenCode с рабочим каталогом каждого проекта. Следующие ходы и новые чаты выполняются в его каталоге.
 - **Интеграция с сессиями:** перенос и открепление чатов из нативного меню сессии, бейджи проектов в списках сессий и выбор проекта в заголовке чата.
-- **Статусы чатов:** работа отмечается анимированной сеткой точек; отдельно видны непрочитанные ответы, ошибки со сбросом после просмотра, запросы разрешения и вопросы. У обычных чатов отображается время последней активности; свёрнутые разделы показывают самый важный скрытый статус.
+- **Статусы чатов:** работа отмечается анимированной сеткой точек; отдельно видны непрочитанные ответы, ошибки со сбросом после просмотра, запросы разрешения и вопросы. События завершения работы и просмотра обновляют статус на соответствующем сервере без ожидания остальных. Статусы имеют приоритет над временем последней активности; свёрнутые разделы показывают самый важный скрытый статус.
 - **Управление чатами:** открытие, переименование, закрепление, перенос, скрытие, удаление и экспорт в JSON. В раскрытом проекте показывается по шесть чатов с кнопкой «Загрузить ещё».
 - **Нативный интерфейс:** иконки, вложенные меню, цвета темы и диалоги OpenCode на русском и английском. Привязка чатов к проектам, сортировка, закрепления и настройки сворачивания сохраняются после перезапуска.
 

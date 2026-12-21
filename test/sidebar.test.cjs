@@ -101,6 +101,7 @@ function createUi(opts = {}) {
     const sessionsChanged = signal();
     const routedChanged = signal();
     const serversChanged = signal();
+    const serverEvents = new Map();
     const localeChanged = signal();
     const services = {
         Store: memory(values),
@@ -136,6 +137,11 @@ function createUi(opts = {}) {
         },
         Server: {
             EncodeUri: encodeURIComponent,
+            OnEvent: (prefix, options) => {
+                assert.equal(options.server, '*');
+                if (!serverEvents.has(prefix)) serverEvents.set(prefix, signal());
+                return serverEvents.get(prefix);
+            },
             RequestAsync: async (...args) => {
                 requests.push(args);
                 return opts.serverRequest ? opts.serverRequest(...args) : { ok: true };
@@ -183,6 +189,11 @@ function createUi(opts = {}) {
         fireSessions: session => sessionsChanged.Fire(session),
         fireRouted: session => routedChanged.Fire(session),
         fireServers: () => serversChanged.Fire(),
+        fireServerEvent: event => {
+            for (const [prefix, subscription] of serverEvents) {
+                if (event.type.startsWith(prefix)) subscription.Fire(event);
+            }
+        },
     };
 }
 
@@ -594,7 +605,8 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     }
     row(1).onHover({ entered: true });
     assert.ok(statusWrap(1), 'status remains visible alongside hover pin');
-    assert.equal(row(1).nodes[2].nodes.at(-1).icon, 'pin');
+    assert.equal(row(1).nodes[2].nodes[0].icon, 'pin');
+    assert.equal(row(1).nodes[2].nodes.at(-1).key, statusWrap(1).key, 'status stays at the right edge on hover');
     row(1).onHover({ entered: false });
     header().onPress();
     assert.equal(group().nodes.length, 2);
@@ -1225,6 +1237,38 @@ test('recent sorting uses last idle completion instead of a moved updated time',
         'completion time from time.idle wins over a later move timestamp');
     assert.deepEqual(rows().map(row => row.nodes[2].nodes[0].value), ['1h', '6h'],
         'displayed ages use the same completion timestamp');
+});
+
+test('idle server event refreshes unread marks without a prior observed busy state', async () => {
+    const chat = { id: 'u', title: 'Completed', serverId: 'wsl', updated: 100, status: 'idle' };
+    let idle = 100;
+    let viewed = 100;
+    let releaseSlowServer;
+    const slowServer = new Promise(resolve => { releaseSlowServer = resolve; });
+    const ui = createUi({ now: 1000, chats: [chat], servers: [{ key: 'wsl' }, { key: 'local' }],
+        serverRequest: async (method, path, body, options) => options.server === 'local' ? slowServer :
+            { ok: true, json: { data: [{ id: 'u', outcome: 'succeeded', time: { idle, viewed } }] } } });
+    ui.advance(0);
+    await ui.settle();
+    assert.equal(boxes(ui.render(), 'accent').length, 0);
+    idle = 200;
+    ui.fireSessions(chat);
+    ui.fireServerEvent({ type: 'session.status', serverId: 'wsl', data: { sessionID: 'u', status: { type: 'idle' } } });
+    ui.advance(0);
+    await ui.settle();
+    assert.equal(boxes(ui.render(), 'accent').length, 1);
+    assert.equal(findUi(ui.render(), node => node.key === 'time'), null);
+    viewed = 200;
+    ui.fireServerEvent({ type: 'session.viewed', serverId: 'wsl', data: { sessionID: 'u', idle } });
+    await ui.settle();
+    assert.equal(boxes(ui.render(), 'accent').length, 0);
+    idle = 300;
+    ui.fireServerEvent({ type: 'session.execution.succeeded', serverId: 'wsl', data: { sessionID: 'u' } });
+    await ui.settle();
+    assert.equal(boxes(ui.render(), 'accent').length, 1);
+    releaseSlowServer({ ok: true, json: { data: [] } });
+    await ui.settle();
+    assert.equal(boxes(ui.render(), 'accent').length, 1, 'another server cannot overwrite this mark');
 });
 
 test('marks refresh paints unread, clears viewed errors, and clears routed chats', async () => {

@@ -98,7 +98,7 @@ module.exports = desktop.defineWindow(ctx => {
     let marks = Object.create(null);
     let activity = Object.create(null);
     let marksTimer = null;
-    let marksGeneration = 0;
+    const marksGeneration = new Map();
     const lastBusy = new Map();
     const spinStart = clock.Now();
     let spinTimer = null;
@@ -174,50 +174,36 @@ module.exports = desktop.defineWindow(ctx => {
             return;
         }
         if (!keys.length) return;
-        const generation = ++marksGeneration;
-        const answers = await Promise.all(keys.map(async key => {
-            try {
-                const answer = await api.RequestAsync('GET', '/api/session?archived=false&limit=1000',
-                    undefined, { server: key, timeout: 30 });
-                if (!answer || !answer.ok || !answer.json || !Array.isArray(answer.json.data)) {
-                    return { key, sessions: null };
-                }
-                return { key, sessions: answer.json.data };
-            } catch (_) {
-                return { key, sessions: null };
-            }
-        }));
-        if (generation !== marksGeneration) return;
+        await Promise.all(keys.map(refreshServerMarks));
+    }
+
+    async function refreshServerMarks(server) {
+        const hostPart = normalize(server);
+        const generation = (marksGeneration.get(hostPart) || 0) + 1;
+        marksGeneration.set(hostPart, generation);
+        const answer = await api.RequestAsync('GET', '/api/session?archived=false&limit=1000',
+            undefined, { server, timeout: 30 }).catch(() => null);
+        if (generation !== marksGeneration.get(hostPart) || !answer?.ok || !Array.isArray(answer.json?.data)) return;
         const next = Object.create(null);
         const nextActivity = Object.create(null);
-        const fetched = Object.create(null);
-        for (const answer of answers) {
-            if (answer.sessions) fetched[normalize(answer.key)] = true;
-        }
         for (const key of Object.keys(marks)) {
-            const hostPart = key.slice(0, key.indexOf('\0'));
-            if (!fetched[hostPart]) next[key] = marks[key];
+            if (!key.startsWith(hostPart + '\0')) next[key] = marks[key];
         }
         for (const key of Object.keys(activity)) {
-            const hostPart = key.slice(0, key.indexOf('\0'));
-            if (!fetched[hostPart]) nextActivity[key] = activity[key];
+            if (!key.startsWith(hostPart + '\0')) nextActivity[key] = activity[key];
         }
-        for (const answer of answers) {
-            if (!answer.sessions) continue;
-            const hostPart = normalize(answer.key);
-            for (const session of answer.sessions) {
-                const time = session && session.time;
-                if (!session || !session.id || !time) continue;
-                const key = hostPart + '\0' + session.id;
-                const stamp = time.idle != null ? time.idle : time.updated != null ? time.updated : time.created;
-                if (typeof stamp === 'number' && stamp > 0) nextActivity[key] = stamp;
-                if (time.idle == null) continue;
-                const unread = time.viewed == null || time.idle > time.viewed;
-                const failed = session.outcome === 'failed';
-                next[key] = failed
-                    ? unread ? 'error' : 'read'
-                    : unread ? 'unread' : 'read';
-            }
+        for (const session of answer.json.data) {
+            const time = session && session.time;
+            if (!session || !session.id || !time) continue;
+            const key = hostPart + '\0' + session.id;
+            const stamp = time.idle != null ? time.idle : time.updated != null ? time.updated : time.created;
+            if (typeof stamp === 'number' && stamp > 0) nextActivity[key] = stamp;
+            if (time.idle == null) continue;
+            const unread = time.viewed == null || time.idle > time.viewed;
+            const failed = session.outcome === 'failed';
+            next[key] = failed
+                ? unread ? 'error' : 'read'
+                : unread ? 'unread' : 'read';
         }
         const signature = map => Object.keys(map).sort().map(key => key + '=' + map[key]).join('\n');
         const before = signature(marks) + '\n#' + signature(activity);
@@ -319,8 +305,22 @@ module.exports = desktop.defineWindow(ctx => {
         } else {
             ended = detectBusyEnd();
         }
-        if (ended) scheduleMarks(180);
+        if (ended) {
+            if (session?.id) refreshServerMarks(host(session)).catch(() => {});
+            else scheduleMarks(0);
+        }
     });
+    if (typeof api.OnEvent === 'function') {
+        const events = ['session.idle', 'session.viewed', 'session.execution.succeeded',
+            'session.execution.failed', 'session.execution.interrupted', 'session.status'];
+        for (const type of events) {
+            api.OnEvent(type, { server: '*' }).Connect(event => {
+                if (!event || event.type !== type) return;
+                if (type === 'session.status' && event.data?.status?.type !== 'idle') return;
+                refreshServerMarks(event.serverId || event.server).catch(() => {});
+            });
+        }
+    }
     sessions.RoutedChanged.Connect(() => {
         redraw();
         scheduleMarks(280);
@@ -771,7 +771,7 @@ module.exports = desktop.defineWindow(ctx => {
             const source = dragging && dragging.source === 'chat:' + entry.key;
             const pinLabel = text(entry.pinned ? 'unpin' : 'pin');
             if (hovered) {
-                trailing.push(ui.iconButton({ key: 'pin-button/' + id, icon: 'pin', variant: 'ghost-muted', size: 'small',
+                trailing.unshift(ui.iconButton({ key: 'pin-button/' + id, icon: 'pin', variant: 'ghost-muted', size: 'small',
                     radius: 4, pressed: !!entry.pinned, label: pinLabel, help: pinLabel,
                     onPress: bind(() => data.togglePin(entry.key)) }));
             }
