@@ -307,6 +307,181 @@ test('folders bind to real directories when chats agree or via explicit setting'
     assert.equal(values.folders.find(folder => folder.id === 'b').directory, undefined);
 });
 
+test('projects reconcile with chat directories on first install and stay idempotent', () => {
+    const values = {};
+    let serial = 0;
+    const db = catalog(memory(values), () => 'new' + (++serial));
+    const chats = [
+        { id: 'a', serverId: 'wsl', directory: '/home/ivglad/' },
+        { id: 'b', serverId: 'wsl', directory: '/home/ivglad' },
+        { id: 'c', serverId: 'wsl', directory: '/home/ivglad/projects/project-v' },
+        { id: 'd', serverId: 'local', directory: 'C:\\Users\\Fenrir\\Repo' },
+    ];
+    db.reconcile(chats);
+    assert.equal(values.folders.length, 3);
+    const byDir = directory => values.folders.find(folder => folder.directory === directory);
+    const home = byDir('/home/ivglad');
+    const project = byDir('/home/ivglad/projects/project-v');
+    const repo = byDir('C:\\Users\\Fenrir\\Repo');
+    assert.equal(home.name, 'ivglad');
+    assert.equal(project.name, 'project-v');
+    assert.equal(repo.name, 'Repo');
+    assert.equal(repo.serverId, 'local');
+    assert.equal(values.assignments[address(chats[0])], home.id);
+    assert.equal(values.assignments[address(chats[1])], home.id);
+    assert.equal(values.assignments[address(chats[2])], project.id);
+    assert.equal(values.assignments[address(chats[3])], repo.id);
+    const snapshot = JSON.stringify([values.folders, values.assignments]);
+    db.reconcile(chats);
+    assert.equal(JSON.stringify([values.folders, values.assignments]), snapshot);
+});
+
+test('reconcile preserves custom assignments, directories, detach and delete decisions', () => {
+    const values = {
+        folders: [
+            { id: 'home', name: 'ivglad', serverId: 'wsl', directory: '/home/ivglad' },
+            { id: 'poe', name: 'poe2-build-lab', serverId: 'wsl', directory: '/home/ivglad' },
+            { id: 'win', name: 'Windows', serverId: 'local', directory: 'C:\\Users\\Fenrir' },
+            { id: 'games', name: 'PoE 2', serverId: 'local', directory: 'C:\\Users\\Fenrir' },
+            { id: 'mixed', name: 'Mixed', serverId: 'wsl' },
+        ],
+        assignments: {
+            'wsl\0a': 'poe',
+            'wsl\0b': 'poe',
+            'local\0w': 'win',
+        },
+        detached: { 'wsl\0d': true },
+        dismissed: { 'wsl\0/work/old': true },
+    };
+    let serial = 0;
+    const chats = [
+        { id: 'a', serverId: 'wsl', directory: '/home/ivglad' },
+        { id: 'b', serverId: 'wsl', directory: '/home/ivglad/projects/poe2-build-lab' },
+        { id: 'd', serverId: 'wsl', directory: '/home/ivglad' },
+        { id: 'e', serverId: 'wsl', directory: '/home/ivglad/projects/job-engine' },
+        { id: 'w', serverId: 'local', directory: 'C:\\Users\\Fenrir' },
+        { id: 'x', serverId: 'local', directory: 'C:\\Users\\Fenrir' },
+        { id: 'old', serverId: 'wsl', directory: '/work/old' },
+    ];
+    const db = catalog(memory(values), () => 'new' + (++serial));
+    db.reconcile(chats);
+    assert.equal(values.folders.find(folder => folder.id === 'poe').directory,
+        '/home/ivglad');
+    assert.equal(values.assignments['wsl\0a'], 'poe');
+    assert.equal(values.assignments['wsl\0b'], 'poe');
+    assert.equal(values.assignments['wsl\0d'], undefined);
+    assert.equal(values.assignments['local\0w'], 'win');
+    assert.equal(values.assignments['local\0x'], undefined);
+    assert.equal(values.assignments['wsl\0old'], undefined);
+    assert.equal(values.folders.some(folder => folder.directory === '/work/old'), false);
+    const job = values.folders.find(folder => folder.name === 'job-engine');
+    assert.ok(job);
+    assert.equal(values.assignments['wsl\0e'], job.id);
+
+    const snapshot = JSON.stringify([values.folders, values.assignments]);
+    db.reconcile(chats);
+    assert.equal(JSON.stringify([values.folders, values.assignments]), snapshot);
+
+    db.remove(job.id);
+    assert.equal(values.assignments['wsl\0e'], undefined);
+    assert.equal(values.detached['wsl\0e'], true);
+    assert.equal(values.dismissed['wsl\0/home/ivglad/projects/job-engine'], true);
+    db.reconcile(chats);
+    assert.equal(values.folders.some(folder => folder.name === 'job-engine'), false);
+    assert.equal(values.assignments['wsl\0e'], undefined);
+
+    const restored = db.save('job-engine', null, 'wsl');
+    db.setDirectory(restored, '/home/ivglad/projects/job-engine');
+    assert.equal(values.dismissed['wsl\0/home/ivglad/projects/job-engine'], undefined);
+    db.place('wsl\0e', restored);
+    assert.equal(values.assignments['wsl\0e'], restored);
+    assert.equal(values.detached['wsl\0e'], undefined);
+});
+
+test('native project ids group worktree chats and duplicate directories keep choices', () => {
+    const values = {
+        folders: [
+            { id: 'v', name: 'project-v', serverId: 'wsl', directory: '/work/project-v' },
+            { id: 'vibe', name: 'vibepass', serverId: 'wsl', directory: '/work/vibepass' },
+            { id: 'win', name: 'Windows', serverId: 'local', directory: 'C:\\Users\\Fenrir' },
+            { id: 'poe', name: 'PoE 2', serverId: 'local', directory: 'C:\\Users\\Fenrir' },
+        ],
+        assignments: { 'wsl\0route': 'v', 'wsl\0main': 'vibe', 'local\0w': 'win', 'local\0p': 'poe' },
+    };
+    const chats = [
+        { id: 'route', serverId: 'wsl', directory: '/work/project-v/.worktrees/route', projectId: 'native-v' },
+        { id: 'main', serverId: 'wsl', directory: '/work/project-v', projectId: 'native-v' },
+        { id: 'w', serverId: 'local', directory: 'C:\\Users\\Fenrir', projectId: 'native-win' },
+        { id: 'p', serverId: 'local', directory: 'C:\\Users\\Fenrir', projectId: 'native-win' },
+        { id: 'fresh', serverId: 'wsl', directory: '/work/new-project', projectId: 'native-new' },
+        { id: 'new-route', serverId: 'wsl', directory: '/work/project-v/.worktrees/another', projectId: 'native-v' },
+    ];
+    let serial = 0;
+    const db = catalog(memory(values), () => 'new' + (++serial));
+    db.reconcile(chats);
+    assert.equal(values.folders.find(folder => folder.id === 'v').nativeId, 'native-v');
+    assert.equal(values.assignments['wsl\0route'], 'v');
+    assert.equal(values.assignments['wsl\0main'], 'vibe');
+    assert.equal(values.assignments['wsl\0new-route'], 'v');
+    assert.equal(values.assignments['local\0w'], 'win');
+    assert.equal(values.assignments['local\0p'], 'poe');
+    const created = values.folders.find(folder => folder.directory === '/work/new-project');
+    assert.ok(created);
+    assert.equal(created.name, 'new-project');
+    assert.equal(created.nativeId, 'native-new');
+    assert.equal(values.assignments['wsl\0fresh'], created.id);
+    assert.equal(values.folders.some(folder => folder.name.includes('worktrees')), false);
+});
+
+test('explicit nested project folders retain their path without claiming the enclosing native project', () => {
+    const values = { folders: [
+        { id: 'root', name: 'Root', serverId: 'wsl', directory: '/work/repo', nativeId: 'native-repo' },
+        { id: 'nested', name: 'Nested', serverId: 'wsl', directory: '/work/repo/nested', nativeId: null },
+    ], assignments: {} };
+    const db = catalog(memory(values), () => 'unexpected');
+    const chats = [
+        { id: 'nested-chat', serverId: 'wsl', directory: '/work/repo/nested', projectId: 'native-repo' },
+        { id: 'root-chat', serverId: 'wsl', directory: '/work/repo', projectId: 'native-repo' },
+        { id: 'worktree', serverId: 'wsl', directory: '/work/branch', projectId: 'native-repo' },
+    ];
+    db.reconcile(chats);
+    assert.equal(values.assignments[address(chats[0])], 'nested');
+    assert.equal(values.assignments[address(chats[1])], 'root');
+    assert.equal(values.assignments[address(chats[2])], 'root');
+    assert.equal(values.folders[1].nativeId, null);
+});
+
+test('recovery survives restart, queued moves and deleted native worktrees', () => {
+    const values = {};
+    let serial = 0;
+    const open = () => catalog(memory(values), () => 'new' + (++serial));
+    const first = { id: 'a', serverId: 'wsl', directory: '/work/repo', projectId: 'native-repo' };
+    const worktree = { id: 'b', serverId: 'wsl', directory: '/work/branch', projectId: 'native-repo' };
+    let db = open();
+    db.reconcile([first]);
+    const original = values.assignments[address(first)];
+    db = open();
+    db.reconcile([worktree]);
+    assert.equal(values.assignments[address(worktree)], original);
+    const destination = db.save('Other', null, 'wsl');
+    db.setDirectory(destination, '/work/other');
+    db.place(address(first), destination);
+    db = open();
+    db.reconcile([first, worktree]);
+    assert.equal(values.assignments[address(first)], destination);
+    db.remove(original);
+    const later = { ...worktree, id: 'c', directory: '/work/another-branch' };
+    db = open();
+    db.reconcile([later]);
+    assert.equal(values.assignments[address(later)], undefined);
+    assert.equal(values.folders.length, 1);
+    const restored = db.save('Repo', null, 'wsl');
+    db.setDirectory(restored, '/work/repo');
+    db.reconcile([first, later]);
+    assert.equal(values.assignments[address(later)], restored);
+    assert.equal(values.assignments[address(first)], destination);
+});
+
 test('per-folder sorting, project drag rules, server scoping and hidden empty inbox', () => {
     const values = {
         folders: [
@@ -733,6 +908,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
 
     ui.services.Server.RequestAsync = async (...args) => {
         ui.requests.push(args);
+        if (args[1] === '/api/location') return { ok: true, json: { directory: args[3].directory || '/projects' } };
         return { ok: true, json: { data: { id: 'fresh' } } };
     };
     header().onPress();
@@ -795,10 +971,10 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(root().mb, 10);
 
     // The first project's own plus button creates a project directly in its server.
-    ui.setPrompt('Created');
+    ui.setPrompt(spec => spec.title === strings['nav.create'] ? 'Created' : spec.initial);
     const serverPlus = serverRow().nodes[2].nodes[0];
     await serverPlus.onPress();
-    assert.deepEqual(values.folders.at(-1), { id: 'test-id', name: 'Created', serverId: 'wsl' });
+    assert.deepEqual(values.folders.at(-1), { id: 'test-id', name: 'Created', serverId: 'wsl', directory: '/projects/Created' });
     // Server header folds its projects without collapsing the whole panel.
     serverRow().nodes[1].onPress();
     assert.equal(srv().nodes[1].key, 'server-closed/wsl');
@@ -1337,6 +1513,8 @@ test('marks refresh paints unread, clears viewed errors, and clears routed chats
 test('plugin manifest targets contract 1.22', () => {
     const manifest = fs.readFileSync(__dirname + '/../plugin/plugin.toml', 'utf8');
     assert.match(manifest, /^contract = "1\.22"$/m);
+    for (const store of ['folders', 'assignments', 'detached', 'dismissed'])
+        assert.match(manifest, new RegExp('\\[\\[stores\\]\\]\\nname = "' + store + '"'));
 });
 
 test('native session menu, header picker and project badges stay in sync', async () => {
@@ -1347,6 +1525,7 @@ test('native session menu, header picker and project badges stay in sync', async
     const values = {
         folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
         assignments: { [address(chats[0])]: 'a' },
+        detached: { [address(chats[1])]: true },
         collapsed: {},
     };
     const ui = createUi({ values, chats, serverRequest: async (method, path) =>
@@ -1385,7 +1564,7 @@ test('native session menu, header picker and project badges stay in sync', async
         strings['nav.inbox']);
 
     ui.setSelect('2');
-    ui.setPrompt(spec => { assert.equal(spec.title, strings['nav.create']); return 'Beta'; });
+    ui.setPrompt(spec => spec.title === strings['nav.create'] ? 'Beta' : '/projects/beta');
     await ui.renderHeader({ sessionId: 'two' }).onPress();
     assert.equal(ui.selects.at(-1).title, strings['nav.move'] + ' · Two');
     assert.deepEqual(values.folders.at(-1), {
@@ -1420,7 +1599,7 @@ test('real moves call session.move with queue and keep assignments on failure', 
         values, chats,
         servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }],
         serverRequest: async (...args) => {
-            if (args[1] === '/api/location') return { ok: true, json: { directory: '/work/gamma' } };
+            if (args[1] === '/api/location') return { ok: true, json: { directory: args[3].directory || '/work/gamma' } };
             if (args[0] === 'POST' && args[1] === '/api/session') {
                 return { ok: true, json: { data: { id: 'fresh' } } };
             }
@@ -1456,9 +1635,9 @@ test('real moves call session.move with queue and keep assignments on failure', 
         { server: 'wsl', directory: '/work/alpha', timeout: 30 },
     ]);
 
-    // A folder without a directory uses the server default and remembers it.
+    // A legacy folder without a directory prompts for and remembers its own path.
     ui.setSelect('2');
-    ui.setPrompt(() => { throw new Error('Unexpected directory prompt'); });
+    ui.setPrompt('/work/gamma');
     await move.run('idle');
     assert.equal(values.folders.find(folder => folder.id === 'c').directory, '/work/gamma');
     assert.equal(values.assignments[address(chats[0])], 'c');
@@ -1493,12 +1672,12 @@ test('cross-server moves import history before archiving the original', async ()
     let failing = true;
     let active = true;
     const ui = createUi({ values, chats: [chat], confirmAnswer: true, selectAnswer: '1',
-        promptAnswer: () => { throw new Error('Unexpected directory prompt'); },
+        promptAnswer: spec => spec.initial,
         servers: [{ key: 'wsl', name: 'WSL' }, { key: 'local', name: 'PC' }],
         serverRequest: async (method, path, body, options) => {
             if (path === '/api/location') {
-                assert.deepEqual(options, { server: 'local' });
-                return { ok: true, json: { directory: 'C:\\Users\\Fenrir' } };
+                assert.equal(options.server, 'local');
+                return { ok: true, json: { directory: options.directory || 'C:\\Users\\Fenrir' } };
             }
             if (path === '/api/session/active') return { ok: true, json: { data: active ? { one: { type: 'running' } } : {} } };
             if (path.endsWith('/inbox')) return { ok: true, json: { data: [] } };
@@ -1519,11 +1698,11 @@ test('cross-server moves import history before archiving the original', async ()
     assert.equal(values.assignments['local\0one'], 'b');
     assert.equal(values.pinned['local\0one'], true);
     assert.deepEqual(ui.requests.at(-2), ['POST', '/api/experimental/session/import',
-        { ...transcript, location: { directory: 'C:\\Users\\Fenrir' } }, { server: 'local', timeout: 120 }]);
-    assert.equal(values.folders[1].directory, 'C:\\Users\\Fenrir');
+        { ...transcript, location: { directory: 'C:\\Users\\Fenrir\\Same' } }, { server: 'local', timeout: 120 }]);
+    assert.equal(values.folders[1].directory, 'C:\\Users\\Fenrir\\Same');
     assert.deepEqual(ui.requests.at(-1), ['PATCH', '/api/session/one', { archived: true }, { server: 'wsl', timeout: 60 }]);
     assert.equal(values.assignments[address(chat)], 'a', 'archived source retains its project for recovery');
-    assert.deepEqual(ui.opened.at(-1), { server: 'local', sessionId: 'one', directory: 'C:\\Users\\Fenrir', focus: true });
+    assert.deepEqual(ui.opened.at(-1), { server: 'local', sessionId: 'one', directory: 'C:\\Users\\Fenrir\\Same', focus: true });
     assert.ok(ui.toasts.some(toast => toast?.title === strings['nav.transferProgress'] && toast.persistent));
     assert.ok(ui.toasts.some(toast => Array.isArray(toast) && toast[0] === strings['nav.transferDone']));
     assert.equal(ui.toasts.at(-1), 'dismissed');
@@ -1532,14 +1711,64 @@ test('cross-server moves import history before archiving the original', async ()
     assert.equal(findUi(ui.render(), node => node.key === 'chat/' + JSON.stringify(address(chat))), null);
 });
 
+test('new projects create or select a real folder before saving, on the owning server', async () => {
+    const values = { folders: [], assignments: {} };
+    const requests = [];
+    const failures = [];
+    let answer = '';
+    let exists = false;
+    let rejectWrite = false;
+    let serial = 0;
+    const db = catalog(memory(values), () => 'project-id-' + (++serial));
+    const actions = require('../plugin/actions');
+    const services = {
+        Dialog: { PromptAsync: async spec => typeof answer === 'function' ? answer(spec) : answer },
+        Menu: {}, Toast: { Error: (...args) => failures.push(args) },
+        Server: {
+            EncodeUri: encodeURIComponent,
+            RequestAsync: async (method, path, body, options) => {
+                requests.push([method, path, body, options]);
+                assert.equal(options.server, 'ssh:remote');
+                if (path === '/api/location') return { ok: true, json: { directory: options.directory || '/home/user/projects',
+                    project: { id: 'native-demo', canonical: options.directory === '/home/user/other' ? '/home/user' : options.directory } } };
+                if (method === 'GET') return { ok: exists, status: exists ? 200 : 404 };
+                if (rejectWrite) return { ok: false, status: 403 };
+                exists = true;
+                return { ok: true };
+            },
+        },
+    };
+    const menu = actions({ GetService: name => services[name] }, db, id => strings['nav.' + id]);
+    answer = spec => spec.title === strings['nav.create'] ? 'Demo' : null;
+    await menu.create('ssh:remote');
+    assert.equal(values.folders.length, 0);
+    answer = spec => spec.title === strings['nav.create'] ? 'Demo' : spec.initial;
+    rejectWrite = true;
+    await menu.create('ssh:remote');
+    assert.equal(values.folders.length, 0);
+    assert.equal(failures.length, 1);
+    rejectWrite = false;
+    await menu.create('ssh:remote');
+    assert.deepEqual(values.folders, [{ id: 'project-id-1', name: 'Demo', serverId: 'ssh:remote', directory: '/home/user/projects/Demo', nativeId: 'native-demo' }]);
+    assert.deepEqual(requests.at(-3), ['POST', '/api/experimental/fs/write?path=%2Fhome%2Fuser%2Fprojects%2FDemo%2F.gitkeep', '',
+        { server: 'ssh:remote', headers: { 'Content-Type': 'application/octet-stream' } }]);
+    assert.deepEqual(requests.at(-1), ['GET', '/api/location', undefined, { server: 'ssh:remote', directory: '/home/user/projects/Demo' }]);
+    const writeCount = requests.filter(request => request[0] === 'POST').length;
+    answer = spec => spec.title === strings['nav.create'] ? 'Existing' : '/home/user/other';
+    await menu.create('ssh:remote');
+    assert.equal(values.folders.at(-1).directory, '/home/user/other');
+    assert.equal(values.folders.at(-1).nativeId, null, 'nested folders do not claim their enclosing repository ID');
+    assert.equal(requests.filter(request => request[0] === 'POST').length, writeCount);
+});
+
 test('new chats target the owning remote server even when another server is active', async () => {
     const values = { folders: [{ id: 'remote', name: 'Remote project', serverId: 'ssh:remote' }],
         ordering: { smartCollapse: false }, assignments: {}, collapsed: {} };
-    const ui = createUi({ values, currentServer: 'local', servers: [{ key: 'local' }, { key: 'ssh:remote' }],
+    const ui = createUi({ values, promptAnswer: '/work/remote', currentServer: 'local', servers: [{ key: 'local' }, { key: 'ssh:remote' }],
         serverRequest: async (method, path, body, options) => {
             if (path === '/api/location') {
-                assert.deepEqual(options, { server: 'ssh:remote' });
-                return { ok: true, json: { directory: '/work/remote' } };
+                assert.equal(options.server, 'ssh:remote');
+                return { ok: true, json: { directory: options.directory || '/work/remote' } };
             }
             if (method === 'POST' && path === '/api/session') {
                 assert.deepEqual(options, { server: 'ssh:remote' });

@@ -3,6 +3,8 @@
   "nav.newChat": "New chat",
   "nav.directory": "Working directory",
   "nav.directoryDefaultFailed": "Could not resolve the selected server's default working directory",
+  "nav.directoryCreate": "Choose an existing folder or enter a new absolute folder path on this server. Missing folders will be created.",
+  "nav.directoryCreateFailed": "Could not create or open the project folder",
   "nav.directoryAbsolute": "Enter the full absolute directory path on the destination server, for example C:\\Users\\Name\\Projects or /home/name/projects",
   "nav.noServer": "No active server",
   "nav.createFailed": "The server did not return a new chat ID",

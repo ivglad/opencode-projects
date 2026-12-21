@@ -59,6 +59,41 @@ function recentHoursFor(order, scope) {
     return order.projectRecentHours?.[scope] || order.smartRecentHours;
 }
 
+function cleanDirectory(directory) {
+    return typeof directory === 'string' ? directory.trim() : '';
+}
+
+function storedDirectory(directory) {
+    const clean = cleanDirectory(directory);
+    if (!clean || clean === '/' || /^[a-z]:[\\/]$/i.test(clean)) return clean;
+    return clean.replace(/[\\/]+$/, '');
+}
+
+function absoluteDirectory(directory) {
+    return /^(?:\/|[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(cleanDirectory(directory));
+}
+
+// Compare directories without trailing separators; Windows drive and UNC paths
+// are case-insensitive, POSIX paths keep their case.
+function directoryKey(directory) {
+    const clean = cleanDirectory(directory);
+    if (!clean) return '';
+    const windows = /^[a-z]:[\\/]/i.test(clean) || clean.startsWith('\\\\');
+    const slashes = (windows ? clean.replace(/\\/g, '/') : clean).replace(/\/+$/, '');
+    return windows ? slashes.toLowerCase() : slashes || '/';
+}
+
+function directoryName(directory) {
+    const clean = cleanDirectory(directory);
+    if (!clean) return '';
+    const parts = clean.replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean);
+    return parts[parts.length - 1] || (clean === '/' ? 'root' : clean);
+}
+
+function directoryScopeKey(serverKey, directory) {
+    return normalize(serverKey) + '\0' + directoryKey(directory);
+}
+
 function ownerOf(folder, links) {
     if (folder && folder.serverId) return normalize(folder.serverId);
     if (links) {
@@ -251,6 +286,8 @@ function catalog(store, uuid) {
     const setup = store.Value('setup', '');
     const ordering = store.Value('ordering', {});
     const pinnedStore = store.Value('pinned', {});
+    const detached = store.Value('detached', {});
+    const dismissed = store.Value('dismissed', {});
     function settings() {
         const value = ordering.Get() || {};
         return {
@@ -326,12 +363,30 @@ function catalog(store, uuid) {
         if (orderChanged) ordering.Set(order);
     }
 
-    function save(name, existing, serverId) {
+    function restoreDirectory(server, directory) {
+        const scope = directoryScopeKey(server, directory);
+        const next = Object.assign({}, dismissed.Get() || {});
+        let changed = false;
+        for (const key of Object.keys(next)) {
+            if (key !== scope && next[key] !== scope) continue;
+            delete next[key];
+            changed = true;
+        }
+        if (changed) dismissed.Set(next);
+    }
+
+    function save(name, existing, serverId, directory, nativeId) {
         const id = existing || uuid();
         if (existing) {
             projects.Set(all().map(item => item.id === id ? Object.assign({}, item, { name }) : item));
         } else {
-            projects.Set(all().concat([{ id, name, serverId: normalize(serverId) }]));
+            const project = { id, name, serverId: normalize(serverId) };
+            if (directory) {
+                project.directory = directory;
+                if (nativeId !== undefined) project.nativeId = nativeId;
+                restoreDirectory(project.serverId, directory);
+            }
+            projects.Set(all().concat([project]));
         }
         return id;
     }
@@ -342,15 +397,18 @@ function catalog(store, uuid) {
         return all().filter(project => ownerOf(project, currentLinks) === key);
     }
 
-    function setDirectory(id, directory) {
+    function setDirectory(id, directory, nativeId) {
         const current = all();
         const target = current.find(project => project.id === id);
         if (!target) return;
         const nextValue = typeof directory === 'string' ? directory.trim() : '';
-        if ((target.directory || '') === nextValue) return;
+        if ((target.directory || '') === nextValue && (nativeId === undefined || nativeId === target.nativeId)) return;
+        if (nextValue) restoreDirectory(ownerOf(target, links()), nextValue);
         projects.Set(current.map(project => {
             if (project.id !== id) return project;
             const next = Object.assign({}, project);
+            if (nativeId !== undefined) next.nativeId = nativeId;
+            else if (target.directory !== nextValue) delete next.nativeId;
             if (nextValue) next.directory = nextValue;
             else delete next.directory;
             return next;
@@ -396,11 +454,86 @@ function catalog(store, uuid) {
         if (changed) projects.Set(next);
     }
 
+    function reconcile(chats) {
+        learnDirectories(chats);
+        const folders = all().slice();
+        const currentLinks = links();
+        const nextLinks = Object.assign({}, currentLinks);
+        const detachedKeys = detached.Get() || {};
+        const dismissedKeys = dismissed.Get() || {};
+        const groups = new Map();
+        for (const chat of chats || []) {
+            if (!chat?.id || chat.parentId || !absoluteDirectory(chat.directory)) continue;
+            const server = host(chat);
+            const nativeId = chat.projectId && chat.projectId !== 'global' ? chat.projectId : null;
+            const scope = directoryScopeKey(server, chat.directory);
+            const key = nativeId ? server + '\0native\0' + nativeId : scope;
+            if (!groups.has(key)) groups.set(key, { server, nativeId, chats: [] });
+            groups.get(key).chats.push(chat);
+        }
+        let foldersChanged = false;
+        let linksChanged = false;
+        for (const { server, nativeId, chats: members } of groups.values()) {
+            const missing = members.filter(chat => {
+                const key = address(chat);
+                return !detachedKeys[key] && !folders.some(folder =>
+                    folder.id === currentLinks[key] && ownerOf(folder, currentLinks) === server);
+            });
+            if (!missing.length) continue;
+            const directories = new Map();
+            for (const chat of members) {
+                const key = directoryKey(chat.directory);
+                const entry = directories.get(key) || { directory: storedDirectory(chat.directory), count: 0 };
+                entry.count++;
+                directories.set(key, entry);
+            }
+            const candidates = folders.filter(folder => ownerOf(folder, currentLinks) === server &&
+                ((nativeId && folder.nativeId === nativeId) ||
+                    directories.has(directoryKey(folder.directory))));
+            const suppressed = (nativeId && dismissedKeys[server + '\0native\0' + nativeId]) ||
+                [...directories.values()].some(entry => dismissedKeys[directoryScopeKey(server, entry.directory)]);
+            if (suppressed) continue;
+            const nativeMatches = nativeId ? candidates.filter(folder => folder.nativeId === nativeId) : [];
+            let target = nativeMatches.length === 1 ? nativeMatches[0] :
+                !nativeMatches.length && candidates.length === 1 && candidates[0].nativeId === undefined
+                    ? candidates[0] : null;
+            if (!candidates.length) {
+                const representative = [...directories.values()].sort((a, b) => b.count - a.count)[0].directory;
+                const base = directoryName(representative) || 'Project';
+                const used = new Set(folders.filter(folder => ownerOf(folder, currentLinks) === server)
+                    .map(folder => folder.name.toLowerCase()));
+                let name = base;
+                let suffix = 2;
+                while (used.has(name.toLowerCase())) name = base + ' ' + suffix++;
+                target = { id: uuid(), name, serverId: server, directory: representative };
+                if (nativeId) target.nativeId = nativeId;
+                folders.push(target);
+                foldersChanged = true;
+            } else if (target && nativeId && target.nativeId === undefined) {
+                // Remember an unambiguous directory match for later worktree sessions.
+                const updated = Object.assign({}, target, { nativeId });
+                folders[folders.indexOf(target)] = updated;
+                target = updated;
+                foldersChanged = true;
+            }
+            for (const chat of missing) {
+                const exact = candidates.filter(folder => directoryKey(folder.directory) === directoryKey(chat.directory));
+                const destination = exact.length === 1 ? exact[0] : exact.length ? null : target;
+                if (!destination) continue;
+                nextLinks[address(chat)] = destination.id;
+                linksChanged = true;
+            }
+        }
+        if (foldersChanged) projects.Set(folders);
+        if (linksChanged) membership.Set(nextLinks);
+    }
+
     function place(key, id, first = false) {
         const target = id === inbox ? null : all().find(project => project.id === id);
         if (id !== inbox && !target) return;
         if (target && ownerOf(target, links()) !== hostOfKey(key)) return;
         const next = Object.assign({}, links());
+        const nextDetached = Object.assign({}, detached.Get() || {});
         const previous = next[key] || inbox;
         if (previous !== id) {
             const hostKey = hostOfKey(key);
@@ -416,20 +549,58 @@ function catalog(store, uuid) {
             }
             ordering.Set(order);
         }
-        if (id === inbox) delete next[key];
-        else next[key] = id;
+        if (id === inbox) {
+            delete next[key];
+            if (!nextDetached[key]) {
+                nextDetached[key] = true;
+                detached.Set(nextDetached);
+            }
+        } else {
+            next[key] = id;
+            if (nextDetached[key]) {
+                delete nextDetached[key];
+                detached.Set(nextDetached);
+            }
+        }
         membership.Set(next);
     }
 
     function remove(id) {
+        const target = all().find(project => project.id === id);
+        const currentLinks = links();
+        const next = Object.assign({}, currentLinks);
+        const nextDetached = Object.assign({}, detached.Get() || {});
+        const nextDismissed = Object.assign({}, dismissed.Get() || {});
+        let detachedChanged = false;
+        let dismissedChanged = false;
+        if (target && absoluteDirectory(target.directory)) {
+            const scope = directoryScopeKey(ownerOf(target, currentLinks), target.directory);
+            if (!nextDismissed[scope]) {
+                nextDismissed[scope] = true;
+                dismissedChanged = true;
+            }
+        }
+        if (target?.nativeId) {
+            const scope = ownerOf(target, currentLinks) + '\0native\0' + target.nativeId;
+            nextDismissed[scope] = directoryScopeKey(ownerOf(target, currentLinks), target.directory);
+            dismissedChanged = true;
+        }
+        for (const key of Object.keys(next)) {
+            if (next[key] !== id) continue;
+            delete next[key];
+            if (!nextDetached[key]) {
+                nextDetached[key] = true;
+                detachedChanged = true;
+            }
+        }
         const order = settings();
         delete order.lists[id];
         if (order.modes) delete order.modes[id];
         if (order.smartExpanded) delete order.smartExpanded[id];
         delete order.projectRecentHours[id];
         ordering.Set(order);
-        const next = Object.assign({}, links());
-        for (const key of Object.keys(next)) if (next[key] === id) delete next[key];
+        if (detachedChanged) detached.Set(nextDetached);
+        if (dismissedChanged) dismissed.Set(nextDismissed);
         membership.Set(next);
         const flags = Object.assign({}, closed.Get());
         delete flags[id];
@@ -668,6 +839,7 @@ function catalog(store, uuid) {
         projectsFor,
         setDirectory,
         learnDirectories,
+        reconcile,
         place,
         remove,
         toggle,

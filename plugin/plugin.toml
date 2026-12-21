@@ -23,3 +23,9 @@ name = "ordering"
 
 [[stores]]
 name = "pinned"
+
+[[stores]]
+name = "detached"
+
+[[stores]]
+name = "dismissed"

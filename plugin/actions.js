@@ -35,7 +35,10 @@ module.exports = function actions(ctx, data, text, transferred) {
         const name = await prompt(text(project ? 'rename' : 'create'), project ? project.name : '');
         if (!name) return null;
         const owner = serverKey || (project && project.serverId) || defaultServer();
-        return data.save(name, project && project.id, owner);
+        if (project) return data.save(name, project.id, owner);
+        const location = await projectDirectory(name, owner);
+        if (!location) return null;
+        return data.save(name, null, owner, location.directory, location.nativeId);
     }
 
     async function create(serverKey) {
@@ -47,7 +50,8 @@ module.exports = function actions(ctx, data, text, transferred) {
     async function editDirectory(project) {
         const directory = await askDirectory(project.name, project.directory);
         if (!directory) return;
-        data.setDirectory(project.id, directory);
+        const location = await prepareDirectory(directory, normalize(project.serverId || defaultServer()));
+        data.setDirectory(project.id, location.directory, location.nativeId);
     }
 
     function absoluteDirectory(directory) {
@@ -71,9 +75,46 @@ module.exports = function actions(ctx, data, text, transferred) {
             const updated = data.all().find(item => item.id === project.id);
             if (updated && absoluteDirectory(updated.directory)) return updated.directory;
         } catch (_) { /* Fall back to the server's default location. */ }
-        const directory = await defaultDirectory(server);
-        data.setDirectory(project.id, directory);
-        return directory;
+        const location = await projectDirectory(project.name, server);
+        if (!location) return null;
+        data.setDirectory(project.id, location.directory, location.nativeId);
+        return location.directory;
+    }
+
+    // The server exposes directory listing and file writing (which creates
+    // missing parents), but no standalone mkdir endpoint in contract 1.22.
+    async function prepareDirectory(directory, server) {
+        const scope = { server };
+        const path = api.EncodeUri(directory);
+        const list = () => api.RequestAsync('GET', '/api/fs/list?path=' + path, undefined, scope);
+        const existing = await list();
+        if (!existing?.ok) {
+            if (existing?.status !== 404) throw new Error(existing?.error || text('directoryCreateFailed'));
+            const separator = /^[a-z]:[\\/]|^\\\\/i.test(directory) ? '\\' : '/';
+            const marker = directory.replace(/[\\/]+$/, '') + separator + '.gitkeep';
+            const created = await api.RequestAsync('POST', '/api/experimental/fs/write?path=' + api.EncodeUri(marker), '',
+                { server, headers: { 'Content-Type': 'application/octet-stream' } });
+            if (!created?.ok || !(await list())?.ok) throw new Error(created?.error || text('directoryCreateFailed'));
+        }
+        // Resolve the folder through OpenCode itself, not just its filesystem.
+        const reply = await api.RequestAsync('GET', '/api/location', undefined, { server, directory });
+        const location = reply?.json;
+        if (!reply?.ok || !absoluteDirectory(location?.directory)) throw new Error(text('directoryCreateFailed'));
+        // A nested folder can share its enclosing repository's native ID.
+        // Only a matching project root owns that ID in the sidebar catalog.
+        const nativeId = location.project?.canonical === location.directory && location.project.id !== 'global'
+            ? location.project.id : location.project ? null : undefined;
+        return { directory: location.directory, nativeId };
+    }
+
+    async function projectDirectory(name, server) {
+        const base = await defaultDirectory(server);
+        const separator = /^[a-z]:[\\/]|^\\\\/i.test(base) ? '\\' : '/';
+        const component = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').replace(/[. ]+$/, '') || 'project';
+        const initial = base.replace(/[\\/]+$/, '') + separator + component;
+        const directory = await askDirectory(name, initial, text('directoryCreate'));
+        if (!directory) return null;
+        return prepareDirectory(directory, server);
     }
 
     async function defaultDirectory(server) {
@@ -269,13 +310,8 @@ module.exports = function actions(ctx, data, text, transferred) {
             if (!created) return;
             const project = data.all().find(item => item.id === created);
             const directory = await ensureDirectory(project);
-            if (!directory) { data.remove(created); return; }
-            try {
-                await moveSession(chat, directory);
-            } catch (error) {
-                data.remove(created);
-                throw error;
-            }
+            if (!directory) return;
+            await moveSession(chat, directory);
             data.place(address(chat), created);
             return;
         }
@@ -332,7 +368,7 @@ module.exports = function actions(ctx, data, text, transferred) {
                 : id === inbox ? await locationFor(group)
                     : { server: normalize(group.serverKey || group.project.serverId || defaultServer()),
                         directory: await ensureDirectory(group.project) };
-            if (!scope || !data.all().some(project => project.id === id)) return;
+            if (!scope?.directory || !data.all().some(project => project.id === id)) return;
             data.setDirectory(id, scope.directory);
             // Session creation accepts location in the body, not the location
             // query/header that the host adds for options.directory.
@@ -412,13 +448,8 @@ module.exports = function actions(ctx, data, text, transferred) {
             if (!target) return;
             const project = data.all().find(item => item.id === target);
             const directory = await ensureDirectory(project);
-            if (!directory) { data.remove(target); return; }
-            try {
-                await moveSession(row.chat, directory);
-            } catch (error) {
-                data.remove(target);
-                throw error;
-            }
+            if (!directory) return;
+            await moveSession(row.chat, directory);
             data.place(row.key, target);
             return;
         }

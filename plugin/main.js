@@ -56,13 +56,24 @@ module.exports = desktop.defineWindow(ctx => {
     });
     const owned = new Map();
 
-    function syncOwners() {
+    let syncingOwners = false;
+    function syncOwners(recover = false) {
+        if (syncingOwners) return;
+        syncingOwners = true;
+        try {
+            updateOwners(recover);
+        } finally {
+            syncingOwners = false;
+        }
+    }
+
+    function updateOwners(recover) {
         let chats;
         try {
             chats = sessions.List({ server: '*' }) || [];
             if (!chats.length) chats = sessions.List() || [];
         } catch (_) { return; }
-        if (chats.length) data.learnDirectories(chats);
+        if (recover && chats.length) data.reconcile(chats);
         if (typeof sessions.SetOwner !== 'function') return;
         const names = new Map((data.all() || []).map(project => [project.id, project.name]));
         const next = new Map();
@@ -292,9 +303,10 @@ module.exports = desktop.defineWindow(ctx => {
     data.migrate(defaultServer);
     data.initialize(seed);
     data.watch(redraw);
-    syncOwners();
+    syncOwners(true);
     sessions.Changed.Connect(session => {
-        redraw();
+        syncOwners(true);
+        signal.Fire();
         let ended = false;
         if (session && session.id) {
             const key = address(session);
@@ -328,7 +340,8 @@ module.exports = desktop.defineWindow(ctx => {
     locale.Changed.Connect(redraw);
     if (serversService && serversService.Changed && typeof serversService.Changed.Connect === 'function') {
         serversService.Changed.Connect(() => {
-            redraw();
+            syncOwners(true);
+            signal.Fire();
             scheduleMarks(120);
         });
     }
@@ -405,7 +418,7 @@ module.exports = desktop.defineWindow(ctx => {
                 pressed: !!order.smartCollapse, label: text('smartCollapse'), help: text('smartCollapseHelp'),
                 onPress: bind(() => data.setSmartCollapse(!data.settings().smartCollapse)) }),
             ui.iconButton({ key: 'new-project', icon: 'plus', variant: 'ghost', size: 'small', label: text('create'),
-                onPress: bind(() => { minimized = false; redraw(); menu.create(activeServerKey()); }) }),
+                onPress: bind(() => { minimized = false; redraw(); return menu.create(activeServerKey()); }) }),
         ]);
         if (minimized) return ui.col({ w: 'full', mb: sectionSpacing }, [heading]);
 
