@@ -6,6 +6,7 @@ const radar = require('./radar');
 const actions = require('./actions');
 
 const rowHeight = 28;
+const statusRowHeight = 44;
 const pageSize = 6;
 // Native Recent rows with time/project metadata render at 47pt; leave room
 // for about three of them below this plugin instead of four or five.
@@ -95,11 +96,14 @@ module.exports = desktop.defineWindow(ctx => {
         }
     }
     let minimized = false;
+    let statusListOpen = false;
     let settingsMenuOpen = false;
     let projectSettingsAnchor = null;
     let hoveredProjectActions = null;
     let hoveredChat = null;
     const scroll = Object.create(null);
+    let revealChat = null;
+    let navigableTree = false;
     const loaded = Object.create(null);
     let dragging = null;
     let target = null;
@@ -373,16 +377,22 @@ module.exports = desktop.defineWindow(ctx => {
             for (const key of pendingImports.keys()) if (keys.has(key)) pendingImports.delete(key);
             for (const key of archivedSources) if (!keys.has(key)) archivedSources.delete(key);
             const chats = known.filter(chat => !archivedSources.has(address(chat))).concat([...pendingImports.values()]);
+            const treeServers = data.read(chats, sessions.Routed(), text('inbox'), marks, serverList, activity);
             snapshot = {
                 version,
-                servers: data.read(chats, sessions.Routed(), text('inbox'), marks, serverList, activity),
+                servers: treeServers,
+                statusRows: treeServers.flatMap(server => server.projects.flatMap(group =>
+                    group.rows.filter(row => row.signal !== 'idle').map(row => ({ row, group, server })))),
                 order: data.settings(),
             };
         }
         const { servers, order } = snapshot;
         const collapsedCache = new Map();
+        const statusRows = statusListOpen ? snapshot.statusRows : [];
+        const statusListHeight = statusListOpen ? Math.min(pageSize, Math.max(1, statusRows.length)) * statusRowHeight : 0;
+        const treeMaxHeight = maxHeight - rowHeight - statusListHeight;
 
-        let busyVisible = false;
+        let busyVisible = statusRows.some(({ row }) => row.signal === 'busy');
         for (const node of servers) {
             if (node.closed) {
                 if (node.signal === 'busy') busyVisible = true;
@@ -414,11 +424,20 @@ module.exports = desktop.defineWindow(ctx => {
             ui.iconButton({ key: 'sorting', icon: 'sliders', variant: 'ghost-muted', size: 'small', radius: 4,
                 menuTrigger: true, pressed: settingsMenuOpen, label: text('settings'), help: text('settings'),
                 onPress: bind(() => openSettings()) }),
+            ui.iconButton({ key: 'status-chats', icon: 'bullet-list', variant: 'ghost-muted', size: 'small', radius: 4,
+                pressed: statusListOpen && !minimized, expanded: statusListOpen && !minimized,
+                label: text('statusChats'), help: text('statusChats'),
+                onPress: bind(() => {
+                    statusListOpen = minimized || !statusListOpen;
+                    minimized = false;
+                    menuSignal.Fire();
+                }) }),
             ui.iconButton({ key: 'smart-collapse', icon: 'collapse', variant: 'ghost-muted', size: 'small', radius: 4,
                 pressed: !!order.smartCollapse, label: text('smartCollapse'), help: text('smartCollapseHelp'),
                 onPress: bind(() => data.setSmartCollapse(!data.settings().smartCollapse)) }),
             ui.iconButton({ key: 'new-project', icon: 'plus', variant: 'ghost', size: 'small', label: text('create'),
                 onPress: bind(() => { minimized = false; redraw(); return menu.create(activeServerKey()); }) }),
+
         ]);
         if (minimized) return ui.col({ w: 'full', mb: sectionSpacing }, [heading]);
 
@@ -490,7 +509,7 @@ module.exports = desktop.defineWindow(ctx => {
 
         function locateServer(y) {
             if (!dragging || !dragging.server || !servers.length) return null;
-            if (y < (scroll.tree || 0) || y >= (scroll.tree || 0) + maxHeight - rowHeight) return null;
+            if (y < (scroll.tree || 0) || y >= (scroll.tree || 0) + treeMaxHeight) return null;
             const origin = servers.findIndex(node => node.key === dragging.id);
             if (origin < 0) return null;
             const len = serverLayout.length;
@@ -529,8 +548,8 @@ module.exports = desktop.defineWindow(ctx => {
             if (!dragging) return null;
             const y = dragging.top + event.y + (scroll.tree || 0);
             if (event.x < -8) return null;
+            if (y < (scroll.tree || 0) || y >= (scroll.tree || 0) + treeMaxHeight) return null;
             if (dragging.folder) return folderGap(y);
-            if (y < (scroll.tree || 0) || y >= (scroll.tree || 0) + maxHeight - rowHeight) return null;
             const area = layout.find(entry => y >= entry.top && y < entry.top + entry.size + gap);
             if (!area) return null;
             if (area.serverKey !== dragging.serverKey) return null;
@@ -754,8 +773,8 @@ module.exports = desktop.defineWindow(ctx => {
             const { chat, signal: state, active } = entry;
             const name = chat.title || text('untitled');
             const id = JSON.stringify(entry.key);
-            const hovered = hoveredChat === entry.key;
-            const label = state === 'idle' ? name : name + ' · ' + text(state);
+            const hovered = hoveredChat === id;
+            const label = [name, state !== 'idle' && text(state)].filter(Boolean).join(' · ');
             const titleColor = active ? 'text-strong' : state === 'unread' ? 'text-muted' : 'text-faint';
             const parts = [ui.text(name, Object.assign({}, type, {
                 key: 'title', help: label, color: titleColor,
@@ -790,21 +809,55 @@ module.exports = desktop.defineWindow(ctx => {
             }
             const tail = ui.frame({ key: 'chat-tail/' + id, direction: 'row', align: 'center', justify: 'end',
                 w: state === 'idle' ? 36 : 52, h: rowHeight, shrink: false, pr: 8, gap: 2 }, trailing);
-            return destination(group.project.id, entry, [ui.frame(Object.assign({}, button, {
+            const body = ui.frame(Object.assign({}, button, {
                 key: 'chat/' + id, role: 'group', label, px: 0, pl: 8, gap: 0, h: rowHeight, selected: active,
                 opacity: source ? 0.18 : 1,
                 onHover: bind(event => {
-                    if (!event.entered && hoveredChat !== entry.key) return;
-                    const next = event.entered ? entry.key : null;
+                    if (!event.entered && hoveredChat !== id) return;
+                    const next = event.entered ? id : null;
                     if (next === hoveredChat) return;
                     hoveredChat = next;
                     menuSignal.Fire();
                 }),
                 onContextMenu: bind(event => menu.chatMenu(event, entry, group)),
-            }), [handle(group, entry, name, grip()), line, tail])]);
+            }), [handle(group, entry, name, grip()), line, tail]);
+            return destination(group.project.id, entry, [body]);
         }
 
-        function section(group) {
+        function statusLine({ row, group, server }) {
+            const chat = row.chat;
+            const id = 'summary/' + JSON.stringify(row.key);
+            const name = chat.title || text('untitled');
+            const location = server.name + ' / ' + group.project.name;
+            const age = shortAge(now, row.activity || chat.updated || chat.created || 0);
+            const label = [name, location, text(row.signal), age].filter(Boolean).join(' · ');
+            return ui.frame(Object.assign({}, button, {
+                key: 'chat/' + id, direction: 'col', align: 'stretch', h: statusRowHeight,
+                gap: 0, py: 4, role: 'button', label, selected: row.active,
+                onPress: bind(() => {
+                    const index = group.rows.findIndex(item => item.key === row.key);
+                    loaded[group.scope] = Math.max(loaded[group.scope] || pageSize, index + 1);
+                    data.openServer(server.key);
+                    if (group.closed) data.toggle(group);
+                    revealChat = row.key;
+                    navigableTree = true;
+                    menu.visit(chat);
+                    redraw();
+                }),
+                onContextMenu: bind(event => menu.chatMenu(event, row, group)),
+            }), [
+                ui.row({ align: 'center', h: 18, gap: 6 }, [
+                    ui.text(name, Object.assign({}, type, { color: row.active ? 'text-strong' : 'text-muted', help: name })),
+                    ui.frame({ w: 16, h: 16, center: true, shrink: false }, [indicator(row.signal, text(row.signal), 'chat/' + id)]),
+                ]),
+                ui.row({ align: 'center', h: 16, gap: 6 }, [
+                    ui.text(location, Object.assign({}, meta, { color: 'text-faint', grow: 1, minW: 0, fadeOut: true, help: location })),
+                    ui.text(age, Object.assign({}, meta, { color: 'text-faint', tabular: true, shrink: false })),
+                ]),
+            ]);
+        }
+
+        function section(group, appendRow) {
             const { project, rows, closed } = group;
             const id = project.id;
             const visible = closed ? collapsedRows(group) : null;
@@ -861,16 +914,23 @@ module.exports = desktop.defineWindow(ctx => {
                 ]));
             }
             const contents = [destination(id, null, [ui.frame(props, controls)])];
+            const rowKeys = ['header/' + groupKey(group)];
+            const appendChat = item => {
+                contents.push(chatLine(item, group));
+                rowKeys.push('row/' + JSON.stringify(item.key));
+            };
             if (closed) {
-                for (const item of visible) contents.push(chatLine(item, group));
+                for (const item of visible) appendChat(item);
             } else {
                 if (!rows.length) {
+                    rowKeys.push('empty/' + groupKey(group));
                     contents.push(ui.text(text('empty'), { key: 'empty/' + groupKey(group), pl: 32, size: 12,
                         color: 'text-muted', h: rowHeight, py: 4 }));
                 }
                 const shown = shownCount(group);
-                for (let i = 0; i < shown; i++) contents.push(chatLine(rows[i], group));
+                for (let i = 0; i < shown; i++) appendChat(rows[i]);
                 if (shown < rows.length) {
+                    rowKeys.push('more/' + groupKey(group));
                     const label = text('loadMore');
                     contents.push(ui.frame(Object.assign({}, button, {
                         key: 'more/' + groupKey(group), role: 'button', label, px: 0, pl: 32, pr: 8, gap: 6,
@@ -882,6 +942,10 @@ module.exports = desktop.defineWindow(ctx => {
                         ui.text(label, { key: 'more-label/' + groupKey(group), size: 12, weight: 440, lineHeight: 16, color: 'text-muted' }),
                     ]));
                 }
+            }
+            if (appendRow) {
+                contents.forEach((node, i) => appendRow(node, rowKeys[i], i === contents.length - 1));
+                return;
             }
             return ui.col({ key: 'group/' + groupKey(group), w: 'full', offset: { x: 0, y: offsets[id] || 0 } }, contents);
         }
@@ -913,26 +977,61 @@ module.exports = desktop.defineWindow(ctx => {
         }
 
         const children = [heading];
+        if (statusListOpen) {
+            children.push(ui.col({ key: 'status-chat-list', w: 'full', h: statusListHeight, maxH: statusListHeight,
+                scrollY: true, shrink: false }, statusRows.length
+                ? statusRows.map(statusLine)
+                : [ui.text(text('statusChatsEmpty'), { pl: 8, size: 12, color: 'text-muted', h: rowHeight })]));
+        }
         if (!servers.length) {
-            children.push(ui.col({ key: 'tree', scrollY: true, gap: serverGap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
+            children.push(ui.col({ key: 'tree', scrollY: true, gap: serverGap, maxH: treeMaxHeight, minH: 0, w: 'full',
                 onScroll: bind(scrollTree) }, [
                 ui.text(text('empty'), { key: 'empty-projects', pl: 8, size: 12, color: 'text-muted', h: rowHeight }),
             ]));
         } else {
-            const serverNodes = servers.map(node => {
-                const serverChildren = [
-                    serverHeader(node),
-                    node.closed ? ui.frame({ key: 'server-closed/' + node.key, w: 'full', h: 0 }) :
-                        ui.col({ key: 'server-projects/' + node.key, w: 'full', pl: 0, gap }, node.projects.map(section)),
-                ];
-                return ui.frame({
+            if (navigableTree) {
+                // The native virtual list exposes scrollToIndex. Preserve the
+                // visible row heights and spacing used for drag hit testing.
+                const flat = [];
+                function append(node, key, offset, opacity, spacing = 0) {
+                    flat.push({ key, node: ui.frame({ key: 'virtual/' + key, w: 'full', h: rowHeight + spacing,
+                        offset: { x: 0, y: offset }, opacity }, [node]) });
+                }
+                servers.forEach((server, serverIndex) => {
+                    const serverOffset = offsets['server:' + server.key] || 0;
+                    const opacity = dragging?.server && dragging.id === server.key ? 0.18 : 1;
+                    const groups = server.closed ? [] : server.projects;
+                    const trailing = serverIndex < servers.length - 1 ? serverGap : 0;
+                    append(serverHeader(server), 'server-row/' + server.key, serverOffset, opacity, groups.length ? 0 : trailing);
+                    groups.forEach((group, groupIndex) => {
+                        section(group, (row, key, last) => {
+                            const spacing = last ? (groupIndex < groups.length - 1 ? gap : trailing) : 0;
+                            append(row, key, serverOffset + (offsets[group.project.id] || 0), opacity, spacing);
+                        });
+                    });
+                });
+                const index = revealChat == null ? -1 : flat.findIndex(row => row.key === 'row/' + JSON.stringify(revealChat));
+                children.push(ui.virtualList({ key: 'tree', w: 'full', h: Math.min(height, treeMaxHeight), maxH: treeMaxHeight,
+                    count: flat.length, estimatedRowHeight: rowHeight,
+                    version: [version, motion.Version(), menuSignal.Version(), spinSignal.Version(), timeSignal.Version()].join('/'),
+                    rowKey: i => flat[i].key, renderRow: i => flat[i].node, scrollToIndex: index < 0 ? undefined : index,
+                    onScroll: bind(scrollTree), onVisibleRows: bind(event => {
+                        if (revealChat != null && index >= event.first && index <= event.last) {
+                            revealChat = null;
+                            menuSignal.Fire();
+                        }
+                    }) }));
+            } else {
+                const serverNodes = servers.map(node => ui.frame({
                     key: 'server/' + node.key, direction: 'col', w: 'full',
                     offset: { x: 0, y: offsets['server:' + node.key] || 0 },
                     opacity: dragging && dragging.server && dragging.id === node.key ? 0.18 : 1,
-                }, serverChildren);
-            });
-            children.push(ui.col({ key: 'tree', scrollY: true, gap: serverGap, maxH: maxHeight - rowHeight, minH: 0, w: 'full',
-                onScroll: bind(scrollTree) }, serverNodes));
+                }, [serverHeader(node), node.closed
+                    ? ui.frame({ key: 'server-closed/' + node.key, w: 'full', h: 0 })
+                    : ui.col({ key: 'server-projects/' + node.key, w: 'full', pl: 0, gap }, node.projects.map(group => section(group)))]));
+                children.push(ui.col({ key: 'tree', scrollY: true, gap: serverGap, maxH: treeMaxHeight, minH: 0, w: 'full',
+                    onScroll: bind(scrollTree) }, serverNodes));
+            }
         }
 
         const lifted = dragging && dragging.folder && dragging.preview
@@ -950,13 +1049,13 @@ module.exports = desktop.defineWindow(ctx => {
                 preview.push(indicator(liftedSignal, text(liftedSignal), 'lifted/' + lifted.id));
             }
             children.push(ui.frame({ key: 'moving-project', direction: 'row', align: 'center',
-                pin: { top: rowHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,
+                pin: { top: rowHeight + statusListHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,
                 h: rowHeight, px: 8, gap: 8, cursor: 'grabbing',
             }, preview));
         }
         if (dragging && dragging.server && dragging.preview) {
             children.push(ui.frame({ key: 'moving-server', direction: 'row', align: 'center',
-                pin: { top: rowHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,
+                pin: { top: rowHeight + statusListHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,
                 h: rowHeight, px: 8, gap: 8, cursor: 'grabbing',
             }, [
                 ui.icon('server', { size: 16, color: 'icon-weak' }),
@@ -969,7 +1068,7 @@ module.exports = desktop.defineWindow(ctx => {
                 ghost.push(indicator(dragging.signal, text(dragging.signal), 'moving/chat'));
             }
             children.push(ui.frame({ key: 'moving-chat', direction: 'row', align: 'center',
-                pin: { top: rowHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,
+                pin: { top: rowHeight + statusListHeight + dragging.top, left: 0, right: 0 }, offset: dragging.preview,
                 h: rowHeight, pl: 32, pr: 8, gap: 6, cursor: 'grabbing',
             }, ghost));
         }

@@ -1,5 +1,7 @@
 {
   "nav.projects": "Projects",
+  "nav.statusChats": "Chats with status",
+  "nav.statusChatsEmpty": "No chats with status",
   "nav.newChat": "New chat",
   "nav.directory": "Working directory",
   "nav.directoryDefaultFailed": "Could not resolve the selected server's default working directory",
@@ -46,6 +48,10 @@
   "nav.delete": "Delete",
   "nav.cancel": "Cancel",
   "nav.open": "Open",
+  "nav.copy": "Copy",
+  "nav.copySessionId": "Session ID",
+  "nav.copyProjectId": "Project ID",
+  "nav.copySessionTitle": "Session title",
   "nav.export": "Export JSON…",
   "nav.move": "Move to project",
   "nav.transferConfirm": "Transfer the completed chat history to the selected server and archive the original. Files and server-local state are not transferred",

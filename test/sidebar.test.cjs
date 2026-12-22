@@ -1056,6 +1056,80 @@ test('rows show servers at the top, age on idle chats, and hide time during stat
     assert.equal(ui.render().nodes[1].nodes.every(node => node.offset.y === 0), true);
 });
 
+test('global status list shows non-idle chats above servers even when their projects are collapsed', () => {
+    const chats = [
+        { id: 'one', title: 'Working', serverId: 'wsl', status: 'busy', busy: true },
+        { id: 'one', title: 'Waiting', serverId: 'local', status: 'waiting-permission' },
+        { id: 'error', title: 'Failed', serverId: 'local', status: 'error' },
+        { id: 'unread', title: 'Unread', serverId: 'wsl', status: 'unread' },
+        { id: 'idle', title: 'Idle', serverId: 'wsl', status: 'idle' },
+    ];
+    const values = { folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }],
+        assignments: { [address(chats[0])]: 'a', [address(chats[4])]: 'a' },
+        ordering: { smartCollapse: true, smartCollapsedServers: { wsl: true, local: true } } };
+    const ui = createUi({ values, chats, servers: [{ key: 'wsl' }, { key: 'local' }] });
+    const list = () => findUi(ui.render(), node => node.key === 'status-chat-list');
+    const toggle = () => findUi(ui.render(), node => node.key === 'status-chats');
+    assert.equal(list(), null);
+    toggle().onPress();
+    assert.equal(ui.render().nodes[1].key, 'status-chat-list');
+    assert.equal(ui.render().nodes[2].key, 'tree');
+    assert.equal(toggle().expanded, true);
+    const titles = () => list().nodes.map(row => row.nodes[0].nodes[0].value).sort();
+    assert.deepEqual(titles(), ['Failed', 'Unread', 'Waiting', 'Working']);
+    assert.equal(list().nodes.some(row => findUi(row, node => node.onPointerDown)), false);
+    const waiting = list().nodes.find(row => row.nodes[0].nodes[0].value === 'Waiting');
+    assert.match(waiting.nodes[1].nodes[0].value, /^local \//);
+    assert.equal(waiting.nodes[1].nodes[1].kind, 'text');
+    assert.equal(findUi(waiting, node => node.kind === 'icon' && node.value === 'folder'), null);
+    assert.deepEqual(ui.render().nodes[0].nodes.filter(node => node.kind === 'iconButton').map(node => node.key),
+        ['sorting', 'status-chats', 'smart-collapse', 'new-project']);
+    waiting.onPress();
+    const tree = findUi(ui.render(), node => node.key === 'tree');
+    assert.equal(tree.kind, 'virtualList');
+    assert.equal(tree.rowKey(tree.scrollToIndex), 'row/' + JSON.stringify(address(chats[1])));
+    assert.equal(values.ordering.smartCollapsedServers.local, undefined);
+    assert.deepEqual(ui.opened.at(-1), { server: 'local', sessionId: 'one' });
+    chats[0].busy = false;
+    chats[0].status = 'idle';
+    ui.fireSessions(chats[0]);
+    assert.deepEqual(titles(), ['Failed', 'Unread', 'Waiting']);
+    toggle().onPress();
+    assert.equal(list(), null);
+    assert.equal(toggle().expanded, false);
+});
+
+test('status navigation reveals a paginated chat and copies native session fields', async () => {
+    const chats = Array.from({ length: 10 }, (_, i) => ({ id: 'chat-' + i, title: 'Chat ' + i,
+        projectId: 'native-alpha', serverId: 'wsl', directory: '/test', updated: 100 - i,
+        status: i === 9 ? 'unread' : 'idle' }));
+    const values = { folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl', directory: '/test' }],
+        assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
+        ordering: { smartCollapse: false }, collapsed: { a: true, 'server:wsl': true } };
+    const copied = [];
+    const ui = createUi({ values, chats, now: 60000 });
+    ui.services.System.CopyText = value => copied.push(value);
+    findUi(ui.render(), node => node.key === 'status-chats').onPress();
+    const summary = findUi(ui.render(), node => node.key === 'chat/summary/' + JSON.stringify(address(chats[9])));
+    assert.equal(summary.nodes[1].nodes[0].value, 'wsl / Alpha');
+    assert.equal(summary.nodes[1].nodes[1].value, 'now');
+    summary.onPress();
+    const tree = findUi(ui.render(), node => node.key === 'tree');
+    assert.equal(values.collapsed.a, false);
+    assert.equal(values.collapsed['server:wsl'], false);
+    const index = tree.scrollToIndex;
+    assert.equal(tree.rowKey(index), 'row/' + JSON.stringify(address(chats[9])));
+    const row = findUi(tree.renderRow(index), node => node.key === 'chat/' + JSON.stringify(address(chats[9])));
+    await row.onContextMenu({ x: 5, y: 5 });
+    const copy = ui.menus.at(-1).items.find(item => item.id === 'copy');
+    assert.deepEqual(copy.children.map(item => item.title), ['Session ID', 'Project ID', 'Session title']);
+    for (const id of ['copy/session', 'copy/project', 'copy/title']) {
+        ui.setMenu(id);
+        await summary.onContextMenu({ x: 5, y: 5 });
+    }
+    assert.deepEqual(copied, ['chat-9', 'native-alpha', 'Chat 9']);
+});
+
 test('collapsed projects keep running chats visible and hide idle chats', () => {
     const chats = [
         { id: 'running', title: 'Running task', serverId: 'wsl', directory: '/test', updated: 3, status: 'busy', busy: true },

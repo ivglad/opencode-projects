@@ -16,6 +16,7 @@ Sidebar plugin for OpenCode Desktop. Chats are grouped into projects inside each
 - **Real project moves:** move sessions through OpenCode's API, with a working directory for each project. New turns and new chats use that directory.
 - **Session integration:** move or detach chats from OpenCode's native session menu, see project badges in session lists, and choose a project from the session header.
 - **Chat status:** see active work with an animated dot grid, unread replies, errors that clear after viewing, and permission or question indicators. Completion and viewing events refresh status on the affected server without waiting for other servers. Status indicators take precedence over compact age labels; collapsed sections show the highest-priority hidden status.
+- **Chats with status:** the list button in the Projects header expands a live list above the servers, including working chats, unread replies, errors, questions and permission requests across all servers, even inside collapsed projects. Each row shows the server, project and age. Click a chat to open it, expand its containing project and scroll to its row.
 - **Chat management:** open, rename, pin, move, hide, delete, and export chats to JSON. Expanded projects display six chats at a time with "Load more".
 - **Native interface:** OpenCode icons, nested menus, theme colors, and dialogs, with English and Russian localization. Project assignments, sorting, pins, and collapse preferences persist across restarts.
 
@@ -47,7 +48,7 @@ Moving a chat to another project by drag-and-drop, the chat menu, or the native 
 
 Creating a project asks for its name and working directory on the selected server, suggesting a same-named folder under the server’s default location. Choose an existing folder or enter a new path; missing folders are created through the server filesystem API with a `.gitkeep` marker. The project is saved only after OpenCode resolves the accessible folder as a working location. Legacy projects with no known directory ask for one before creating or moving a chat. New chats use the project’s directory regardless of which server is active. The Working directory menu changes the target for future chats and moves; it does not relocate existing files or sessions.
 
-Right-click a session in the native sidebar, tab strip, Home, or session header and choose Move to project or Remove from project. The project chip in the session header opens the same picker and shows Unassigned when the chat has no project. Assigned chats get their project name as a badge in native session lists.
+Right-click a session in the native sidebar, tab strip, Home, or session header and choose Move to project or Remove from project. The project chip in the session header opens the same picker and shows Unassigned when the chat has no project. Assigned chats get their project name as a badge in native session lists. The plugin chat context menu includes Copy → Session ID, Project ID and Session title.
 
 ## Local setup
 
@@ -75,6 +76,7 @@ node --test test/sidebar.test.cjs
 - **Перенос между проектами:** через API OpenCode с рабочим каталогом каждого проекта. Следующие ходы и новые чаты выполняются в его каталоге.
 - **Интеграция с сессиями:** перенос и открепление чатов из нативного меню сессии, бейджи проектов в списках сессий и выбор проекта в заголовке чата.
 - **Статусы чатов:** работа отмечается анимированной сеткой точек; отдельно видны непрочитанные ответы, ошибки со сбросом после просмотра, запросы разрешения и вопросы. События завершения работы и просмотра обновляют статус на соответствующем сервере без ожидания остальных. Статусы имеют приоритет над временем последней активности; свёрнутые разделы показывают самый важный скрытый статус.
+- **Чаты со статусом:** кнопка списка в заголовке «Проекты» раскрывает над серверами обновляемый список работающих чатов, непрочитанных ответов, ошибок, вопросов и запросов разрешения со всех серверов, включая свёрнутые проекты. В каждой строке показаны сервер, проект и время. Нажатие открывает чат, раскрывает его проект и прокручивает список до него.
 - **Управление чатами:** открытие, переименование, закрепление, перенос, скрытие, удаление и экспорт в JSON. В раскрытом проекте показывается по шесть чатов с кнопкой «Загрузить ещё».
 - **Нативный интерфейс:** иконки, вложенные меню, цвета темы и диалоги OpenCode на русском и английском. Привязка чатов к проектам, сортировка, закрепления и настройки сворачивания сохраняются после перезапуска.
 
@@ -106,7 +108,7 @@ node --test test/sidebar.test.cjs
 
 При создании проекта укажите имя и рабочий каталог на выбранном сервере; предлагается одноимённая папка внутри каталога сервера по умолчанию. Можно выбрать существующую папку или ввести новый путь: отсутствующие папки создаются через файловый API сервера с маркером `.gitkeep`. Проект сохраняется только после проверки доступности папки и получения рабочего расположения через OpenCode. Для старых проектов без известного каталога перед созданием или переносом чата его нужно указать. Новые чаты используют каталог проекта независимо от активного сервера. Пункт «Рабочий каталог» меняет цель для будущих чатов и переносов; существующие файлы и сессии при этом не перемещаются.
 
-В нативной боковой панели, полосе вкладок, на Home или в заголовке сессии откройте контекстное меню чата и выберите «Переместить в проект» или «Убрать из проекта». Название проекта в заголовке сессии открывает тот же выбор; для чата без проекта показывается «Без проекта». У чатов из проектов в нативных списках сессий появляется бейдж с названием проекта.
+В нативной боковой панели, полосе вкладок, на Home или в заголовке сессии откройте контекстное меню чата и выберите «Переместить в проект» или «Убрать из проекта». Название проекта в заголовке сессии открывает тот же выбор; для чата без проекта показывается «Без проекта». У чатов из проектов в нативных списках сессий появляется бейдж с названием проекта. В контекстном меню чатов плагина есть «Копировать» → ID сессии, ID проекта и название сессии.
 
 ### Локальная настройка
 

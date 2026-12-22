@@ -1,5 +1,7 @@
 {
   "nav.projects": "Проекты",
+  "nav.statusChats": "Чаты со статусом",
+  "nav.statusChatsEmpty": "Нет чатов со статусом",
   "nav.newChat": "Новый чат",
   "nav.directory": "Рабочий каталог",
   "nav.directoryDefaultFailed": "Не удалось определить рабочий каталог выбранного сервера по умолчанию",
@@ -46,6 +48,10 @@
   "nav.delete": "Удалить",
   "nav.cancel": "Отмена",
   "nav.open": "Открыть",
+  "nav.copy": "Копировать",
+  "nav.copySessionId": "ID сессии",
+  "nav.copyProjectId": "ID проекта",
+  "nav.copySessionTitle": "Название сессии",
   "nav.export": "Экспортировать в JSON…",
   "nav.move": "Переместить в проект",
   "nav.transferConfirm": "Перенести завершённую историю чата на выбранный сервер и архивировать оригинал. Файлы и локальное состояние сервера не переносятся",

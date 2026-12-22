@@ -430,10 +430,21 @@ module.exports = function actions(ctx, data, text, transferred) {
         const items = [option('open', text('open')), option('title', text('rename')), option('export', text('export')),
             pinItem, divider, { id: 'move', title: text('move'), icon: 'folder', children: destinations }];
         if (parent !== inbox) items.push(option('detach', text('detach')));
+        items.push(divider, { id: 'copy', title: text('copy'), icon: 'copy', children: [
+            option('copy/session', text('copySessionId')),
+            { id: 'copy/project', title: text('copyProjectId'), enabled: !!row.chat.projectId },
+            option('copy/title', text('copySessionTitle')),
+        ] });
         items.push(divider, option('archive', text('archive')), { id: 'erase', title: text('erase'), danger: true });
         const id = await choose(event, row.chat.title || text('untitled'), items);
         if (!id) return;
         if (id === 'open') return visit(row.chat);
+        if (id.startsWith('copy/')) {
+            const value = { 'copy/session': row.chat.id, 'copy/project': row.chat.projectId,
+                'copy/title': row.chat.title }[id];
+            if (value) ctx.GetService('System').CopyText(value);
+            return;
+        }
         if (id === 'pin') return data.togglePin(row.key);
         if (id === 'detach') return data.place(row.key, inbox);
         if (id.startsWith('to/')) {
