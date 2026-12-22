@@ -32,12 +32,14 @@ module.exports = function actions(ctx, data, text, transferred) {
     }
 
     async function edit(project, serverKey) {
-        const name = await prompt(text(project ? 'rename' : 'create'), project ? project.name : '');
-        if (!name) return null;
-        const owner = serverKey || (project && project.serverId) || defaultServer();
-        if (project) return data.save(name, project.id, owner);
-        const location = await projectDirectory(name, owner);
+        const owner = normalize(serverKey || project?.serverId || defaultServer());
+        if (project) {
+            const name = await prompt(text('rename'), project.name);
+            return name ? data.save(name, project.id, owner) : null;
+        }
+        const location = await projectDirectory(null, owner);
         if (!location) return null;
+        const name = directoryName(location.directory) || location.directory;
         return data.save(name, null, owner, location.directory, location.nativeId);
     }
 
@@ -48,7 +50,7 @@ module.exports = function actions(ctx, data, text, transferred) {
     }
 
     async function editDirectory(project) {
-        const directory = await askDirectory(project.name, project.directory);
+        const directory = await chooseDirectory(normalize(project.serverId || defaultServer()), project.directory, project.name);
         if (!directory) return;
         const location = await prepareDirectory(directory, normalize(project.serverId || defaultServer()));
         data.setDirectory(project.id, location.directory, location.nativeId);
@@ -81,38 +83,105 @@ module.exports = function actions(ctx, data, text, transferred) {
         return location.directory;
     }
 
-    // The server exposes directory listing and file writing (which creates
-    // missing parents), but no standalone mkdir endpoint in contract 1.22.
+    function windowsPath(path) {
+        return /^[a-z]:[\\/]|^\\\\/i.test(path);
+    }
+
+    function directoryName(path, windows = windowsPath(path)) {
+        return path.replace(windows ? /[\\/]+$/ : /\/+$/, '').split(windows ? /[\\/]/ : '/').pop();
+    }
+
+    function childDirectory(parent, name) {
+        const separator = windowsPath(parent) ? '\\' : '/';
+        return parent.replace(windowsPath(parent) ? /[\\/]+$/ : /\/+$/, '') + separator + name;
+    }
+
+    function parentDirectory(path) {
+        const windows = windowsPath(path);
+        const normalized = windows ? path.replace(/\\/g, '/') : path;
+        const root = windows ? (normalized.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+\/?)/i)?.[0] || '') : '/';
+        const clean = normalized.replace(/\/+$/, '');
+        if (clean.length <= root.replace(/\/+$/, '').length) return null;
+        const parent = clean.slice(0, clean.lastIndexOf('/') + 1);
+        return windows ? parent.replace(/\//g, '\\') : parent;
+    }
+
+    async function listDirectory(directory, server) {
+        try {
+            return await api.RequestAsync('GET', '/api/fs/list?path=' + api.EncodeUri(directory), undefined, { server });
+        } catch (error) {
+            // Stable rejects HTTP errors instead of returning ServerResponse.
+            if (error?.status === 404 || /http status:\s*404\s*$/i.test(String(error))) return { ok: false, status: 404 };
+            throw error;
+        }
+    }
+
+    async function chooseDirectory(server, initial, name) {
+        const workspace = ctx.GetService('Workspace');
+        if (server === 'local' && typeof workspace?.PickDirectoryAsync === 'function') {
+            return workspace.PickDirectoryAsync({ title: text('directorySelect') });
+        }
+        let current = absoluteDirectory(initial) ? initial : await defaultDirectory(server);
+        // A remote server's filesystem is not accessible to the OS picker.
+        // Use the host's searchable selection dialog to browse it directly.
+        while (true) {
+            const reply = await listDirectory(current, server);
+            if (!reply?.ok) {
+                if (reply?.status === 404) return askDirectory(name || text('create'), current, text('directoryCreate'));
+                throw new Error(reply?.error || text('directoryCreateFailed'));
+            }
+            const entries = Array.isArray(reply.json?.data) ? reply.json.data : [];
+            const directories = entries.filter(entry => entry.type === 'directory' && typeof entry.path === 'string')
+                .map(entry => directoryName(entry.path, windowsPath(current))).filter(Boolean).sort((a, b) => a.localeCompare(b));
+            const parent = parentDirectory(current);
+            const options = [
+                { value: 'use', label: text('directoryUse'), description: current },
+                { value: 'new-folder', label: text('directoryNew') },
+                { value: 'path', label: text('directoryPath') },
+            ];
+            if (parent) options.push({ value: 'up', label: '..', description: parent });
+            directories.forEach((folder, index) => options.push({ value: 'folder/' + index, label: folder }));
+            const selected = await dialogs.SelectAsync({ title: text('directorySelect'), body: current,
+                placeholder: text('directorySearch'), options });
+            if (selected == null) return null;
+            if (selected === 'use') return current;
+            if (selected === 'path') return askDirectory(name || text('create'), name ? childDirectory(current, name) : current, text('directoryCreate'));
+            if (selected === 'new-folder') {
+                const component = await prompt(text('directoryNew'), name || '');
+                if (!component) return null;
+                if (component === '.' || component === '..' || /[\\/\x00-\x1f]/.test(component) ||
+                    (windowsPath(current) && /[<>:"|?*]|[. ]$/.test(component))) throw new Error(text('directoryNameInvalid'));
+                return childDirectory(current, component);
+            }
+            if (selected === 'up' && parent) current = parent;
+            else if (selected.startsWith('folder/')) {
+                const folder = directories[Number(selected.slice(7))];
+                if (!folder) return null;
+                current = childDirectory(current, folder);
+            } else return null;
+        }
+    }
+
+    // The remote filesystem API creates missing parents when writing a file.
     async function prepareDirectory(directory, server) {
-        const scope = { server };
-        const path = api.EncodeUri(directory);
-        const list = () => api.RequestAsync('GET', '/api/fs/list?path=' + path, undefined, scope);
-        const existing = await list();
+        const existing = await listDirectory(directory, server);
         if (!existing?.ok) {
             if (existing?.status !== 404) throw new Error(existing?.error || text('directoryCreateFailed'));
-            const separator = /^[a-z]:[\\/]|^\\\\/i.test(directory) ? '\\' : '/';
-            const marker = directory.replace(/[\\/]+$/, '') + separator + '.gitkeep';
+            const marker = childDirectory(directory, '.gitkeep');
             const created = await api.RequestAsync('POST', '/api/experimental/fs/write?path=' + api.EncodeUri(marker), '',
                 { server, headers: { 'Content-Type': 'application/octet-stream' } });
-            if (!created?.ok || !(await list())?.ok) throw new Error(created?.error || text('directoryCreateFailed'));
+            if (!created?.ok || !(await listDirectory(directory, server))?.ok) throw new Error(created?.error || text('directoryCreateFailed'));
         }
-        // Resolve the folder through OpenCode itself, not just its filesystem.
         const reply = await api.RequestAsync('GET', '/api/location', undefined, { server, directory });
         const location = reply?.json;
         if (!reply?.ok || !absoluteDirectory(location?.directory)) throw new Error(text('directoryCreateFailed'));
-        // A nested folder can share its enclosing repository's native ID.
-        // Only a matching project root owns that ID in the sidebar catalog.
         const nativeId = location.project?.canonical === location.directory && location.project.id !== 'global'
             ? location.project.id : location.project ? null : undefined;
         return { directory: location.directory, nativeId };
     }
 
     async function projectDirectory(name, server) {
-        const base = await defaultDirectory(server);
-        const separator = /^[a-z]:[\\/]|^\\\\/i.test(base) ? '\\' : '/';
-        const component = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').replace(/[. ]+$/, '') || 'project';
-        const initial = base.replace(/[\\/]+$/, '') + separator + component;
-        const directory = await askDirectory(name, initial, text('directoryCreate'));
+        const directory = await chooseDirectory(server, null, name);
         if (!directory) return null;
         return prepareDirectory(directory, server);
     }

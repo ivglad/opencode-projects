@@ -121,6 +121,7 @@ function createUi(opts = {}) {
             ConfirmAsync: async () => confirmAnswer,
             SelectAsync: async spec => {
                 selects.push(spec);
+                if (spec.title === strings['nav.directorySelect']) return opts.directoryAnswer ? opts.directoryAnswer(spec) : 'path';
                 return typeof selectAnswer === 'function' ? selectAnswer(spec) : selectAnswer;
             },
         },
@@ -971,7 +972,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(root().mb, 10);
 
     // The first project's own plus button creates a project directly in its server.
-    ui.setPrompt(spec => spec.title === strings['nav.create'] ? 'Created' : spec.initial);
+    ui.setPrompt('/projects/Created');
     const serverPlus = serverRow().nodes[2].nodes[0];
     await serverPlus.onPress();
     assert.deepEqual(values.folders.at(-1), { id: 'test-id', name: 'Created', serverId: 'wsl', directory: '/projects/Created' });
@@ -1638,14 +1639,14 @@ test('native session menu, header picker and project badges stay in sync', async
         strings['nav.inbox']);
 
     ui.setSelect('2');
-    ui.setPrompt(spec => spec.title === strings['nav.create'] ? 'Beta' : '/projects/beta');
+    ui.setPrompt('/projects/beta');
     await ui.renderHeader({ sessionId: 'two' }).onPress();
-    assert.equal(ui.selects.at(-1).title, strings['nav.move'] + ' · Two');
+    assert.ok(ui.selects.some(spec => spec.title === strings['nav.move'] + ' · Two'));
     assert.deepEqual(values.folders.at(-1), {
-        id: 'test-id', name: 'Beta', serverId: 'wsl', directory: '/projects/beta',
+        id: 'test-id', name: 'beta', serverId: 'wsl', directory: '/projects/beta',
     });
     assert.equal(values.assignments[address(chats[1])], 'test-id');
-    assert.deepEqual(ui.owners.at(-1), ['two', { badge: 'Beta' }]);
+    assert.deepEqual(ui.owners.at(-1), ['two', { badge: 'beta' }]);
     const moveCall = ui.requests.filter(request => request[1] === '/api/session/two/move').at(-1);
     assert.deepEqual(moveCall, [
         'POST', '/api/session/two/move', { directory: '/projects/beta', delivery: 'queue' },
@@ -1761,7 +1762,7 @@ test('cross-server moves import history before archiving the original', async ()
         } });
     const move = ui.menuItems.find(item => item.id === 'move-to-project');
     await move.run('one');
-    assert.equal(ui.selects.at(-1).options[1].label, 'PC · Same');
+    assert.equal(ui.selects.find(spec => spec.title.startsWith(strings['nav.move'])).options[1].label, 'PC · Same');
     assert.equal(ui.requests.some(request => request[1].endsWith('/export')), false);
     active = false;
     await move.run('one');
@@ -1790,13 +1791,15 @@ test('new projects create or select a real folder before saving, on the owning s
     const requests = [];
     const failures = [];
     let answer = '';
+    let selection = null;
     let exists = false;
     let rejectWrite = false;
     let serial = 0;
     const db = catalog(memory(values), () => 'project-id-' + (++serial));
     const actions = require('../plugin/actions');
     const services = {
-        Dialog: { PromptAsync: async spec => typeof answer === 'function' ? answer(spec) : answer },
+        Dialog: { PromptAsync: async spec => typeof answer === 'function' ? answer(spec) : answer,
+            SelectAsync: async spec => typeof selection === 'function' ? selection(spec) : selection },
         Menu: {}, Toast: { Error: (...args) => failures.push(args) },
         Server: {
             EncodeUri: encodeURIComponent,
@@ -1805,7 +1808,11 @@ test('new projects create or select a real folder before saving, on the owning s
                 assert.equal(options.server, 'ssh:remote');
                 if (path === '/api/location') return { ok: true, json: { directory: options.directory || '/home/user/projects',
                     project: { id: 'native-demo', canonical: options.directory === '/home/user/other' ? '/home/user' : options.directory } } };
-                if (method === 'GET') return { ok: exists, status: exists ? 200 : 404 };
+                if (method === 'GET') {
+                    if (decodeURIComponent(path).endsWith('/home/user/projects')) return { ok: true, json: { data: [{ path: 'projects/Existing/', type: 'directory' }] } };
+                    if (!exists) throw new Error('GET ' + path + ': Directory not found: /home/user/projects/Demo: http status: 404');
+                    return { ok: true, status: 200 };
+                }
                 if (rejectWrite) return { ok: false, status: 403 };
                 exists = true;
                 return { ok: true };
@@ -1813,10 +1820,11 @@ test('new projects create or select a real folder before saving, on the owning s
         },
     };
     const menu = actions({ GetService: name => services[name] }, db, id => strings['nav.' + id]);
-    answer = spec => spec.title === strings['nav.create'] ? 'Demo' : null;
+    selection = null;
     await menu.create('ssh:remote');
     assert.equal(values.folders.length, 0);
-    answer = spec => spec.title === strings['nav.create'] ? 'Demo' : spec.initial;
+    selection = 'new-folder';
+    answer = 'Demo';
     rejectWrite = true;
     await menu.create('ssh:remote');
     assert.equal(values.folders.length, 0);
@@ -1828,11 +1836,47 @@ test('new projects create or select a real folder before saving, on the owning s
         { server: 'ssh:remote', headers: { 'Content-Type': 'application/octet-stream' } }]);
     assert.deepEqual(requests.at(-1), ['GET', '/api/location', undefined, { server: 'ssh:remote', directory: '/home/user/projects/Demo' }]);
     const writeCount = requests.filter(request => request[0] === 'POST').length;
-    answer = spec => spec.title === strings['nav.create'] ? 'Existing' : '/home/user/other';
+    selection = 'path';
+    answer = '/home/user/other';
     await menu.create('ssh:remote');
     assert.equal(values.folders.at(-1).directory, '/home/user/other');
     assert.equal(values.folders.at(-1).nativeId, null, 'nested folders do not claim their enclosing repository ID');
     assert.equal(requests.filter(request => request[0] === 'POST').length, writeCount);
+});
+
+test('folder chooser uses the native local picker and browses remote directories before saving', async () => {
+    const values = { folders: [], assignments: {} };
+    let serial = 0;
+    const db = catalog(memory(values), () => 'folder-' + (++serial));
+    const selected = [];
+    const failures = [];
+    const requests = [];
+    const services = {
+        Workspace: { PickDirectoryAsync: async spec => { selected.push(spec.title); return 'C:\\Work\\Demo'; } },
+        Dialog: { SelectAsync: async spec => {
+            selected.push(spec.body);
+            if (spec.body === '/home/user') {
+                assert.equal(spec.options.some(option => option.label === 'notes.txt'), false);
+                return spec.options.find(option => option.label === 'projects').value;
+            }
+            return 'use';
+        } },
+        Menu: {}, Toast: { Error: (...args) => failures.push(args) },
+        Server: { EncodeUri: encodeURIComponent, RequestAsync: async (method, path, body, options) => {
+            requests.push([method, path, options.server]);
+            if (path === '/api/location') return { ok: true, json: { directory: options.directory || '/home/user' } };
+            return { ok: true, json: { data: [{ path: 'projects/', type: 'directory' }, { path: 'notes.txt', type: 'file' }] } };
+        } },
+    };
+    const menu = require('../plugin/actions')({ GetService: name => services[name] }, db, id => strings['nav.' + id]);
+    await menu.create('local');
+    await menu.create('ssh:remote');
+    assert.deepEqual(selected, [strings['nav.directorySelect'], '/home/user', '/home/user/projects']);
+    assert.deepEqual(values.folders.map(folder => [folder.name, folder.directory, folder.serverId]), [
+        ['Demo', 'C:\\Work\\Demo', 'local'], ['projects', '/home/user/projects', 'ssh:remote'],
+    ]);
+    assert.equal(requests.some(request => request[0] === 'POST'), false);
+    assert.deepEqual(failures, []);
 });
 
 test('new chats target the owning remote server even when another server is active', async () => {
