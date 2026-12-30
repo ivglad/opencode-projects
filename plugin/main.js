@@ -218,10 +218,13 @@ module.exports = desktop.defineWindow(ctx => {
             if (!key.startsWith(hostPart + '\0')) nextRunning[key] = runningRoots[key];
         }
         const parents = Object.create(null);
+        const directories = Object.create(null);
         for (const session of answer.json.data) {
             if (!session || !session.id) continue;
             const parent = session.parentID || session.parentId || session.parent;
             if (typeof parent === 'string' && parent) parents[session.id] = parent;
+            const directory = session.location && session.location.directory;
+            if (typeof directory === 'string' && directory) directories[session.id] = directory;
             const time = session.time;
             if (!time) continue;
             const key = hostPart + '\0' + session.id;
@@ -255,11 +258,27 @@ module.exports = desktop.defineWindow(ctx => {
         for (const job of jobs) {
             if (!job || job.status !== 'running') continue;
             const kind = job.kind || job.type;
-            if (kind === 'shell' && job.persistent === true) continue;
-            if (kind !== 'subagent' && kind !== 'codemode' && kind !== 'shell') continue;
-            markRunning(job.sessionID || job.sessionId);
-            if (kind === 'subagent') markRunning(job.childSessionID || job.childSessionId);
+            const sessionID = job.sessionID || job.sessionId;
+            if (!sessionID) continue;
+            // A child session's own active execution already marks its root above.
+            // Held subagent jobs can stay in the job list after their child finished,
+            // so they must not keep the root working forever.
+            if (kind === 'codemode') {
+                markRunning(sessionID);
+                continue;
+            }
+            if (kind !== 'shell' || job.persistent === true) continue;
+            const shellID = job.shellID || job.id;
+            if (!shellID) continue;
+            const directory = directories[sessionID];
+            const reply = await Promise.resolve().then(() => api.RequestAsync('GET',
+                '/api/shell/' + api.EncodeUri(shellID), undefined,
+                directory ? { server, directory, timeout: 30 } : { server, timeout: 30 })).catch(() => null);
+            if (generation !== marksGeneration.get(hostPart)) return;
+            const shell = reply?.ok ? (reply.json?.data || reply.json) : null;
+            if (shell?.status === 'running') markRunning(sessionID);
         }
+        if (generation !== marksGeneration.get(hostPart)) return;
         const signature = map => Object.keys(map).sort().map(key => key + '=' + map[key]).join('\n');
         const before = signature(marks) + '\n#' + signature(activity) + '\n#' + signature(runningRoots);
         const after = signature(next) + '\n#' + signature(nextActivity) + '\n#' + signature(nextRunning);

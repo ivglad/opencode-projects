@@ -1634,7 +1634,7 @@ test('marks refresh paints unread, clears viewed errors, and clears routed chats
     assert.ok(apiCalls > before);
 });
 
-test('running subagent jobs and active children keep their root chat visible', async () => {
+test('active subagents and live background jobs keep roots visible; stale jobs do not', async () => {
     const old = 1_000_000_000_000;
     const chat = { id: 'root', title: 'Orchestrator', serverId: 'wsl', directory: '/test', updated: 1, status: 'idle', busy: false };
     const values = {
@@ -1644,14 +1644,21 @@ test('running subagent jobs and active children keep their root chat visible', a
         collapsed: {},
     };
     let active = {};
-    let jobs = [{ id: 'job-1', kind: 'subagent', status: 'running', sessionID: 'root',
+    let jobs = [{ id: 'held-subagent', kind: 'subagent', status: 'running', sessionID: 'root',
         childSessionID: 'child', agent: 'general', description: 'Deep review', time: { started: 10 } }];
-    let sessions = [{ id: 'root', outcome: 'succeeded', time: { idle: 1, viewed: 1 } }];
+    let shells = {};
+    let sessions = [{ id: 'root', location: { directory: '/test' }, outcome: 'succeeded', time: { idle: 1, viewed: 1 } }];
     const ui = createUi({
         now: old, values, chats: [chat], servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }],
-        serverRequest: async (method, path) => {
+        serverRequest: async (method, path, body, options) => {
             if (path === '/api/session/active') return { ok: true, json: { data: active } };
             if (path === '/api/experimental/job?status=running') return { ok: true, json: { data: jobs } };
+            if (path.startsWith('/api/shell/')) {
+                const shell = shells[decodeURIComponent(path.slice('/api/shell/'.length))];
+                if (!shell) return { ok: false, status: 404, error: 'Shell command not found' };
+                assert.equal(options.directory, '/test');
+                return { ok: true, json: { data: shell } };
+            }
             if (path.startsWith('/api/session?')) return { ok: true, json: { data: sessions } };
             return { ok: true };
         },
@@ -1664,33 +1671,46 @@ test('running subagent jobs and active children keep their root chat visible', a
     };
     await ui.advance(0);
     await ui.settle();
-    assert.equal(statusRows().length, 1, 'running subagent job keeps root in status list');
-    assert.match(statusRows()[0].label, /Working/);
-    assert.ok(rootRow(), 'root remains visible in its collapsed project while the subagent runs');
+    assert.equal(statusRows().length, 0, 'held subagent job alone does not keep the root working');
+    assert.equal(rootRow(), null);
 
-    jobs = [{ id: 'job-1', kind: 'subagent', status: 'completed', sessionID: 'root',
-        childSessionID: 'child', agent: 'general', description: 'Deep review', time: { started: 10, completed: 20 } }];
-    ui.fireServerEvent({ type: 'experimental.job.updated', serverId: 'wsl', data: { info: jobs[0] } });
-    await ui.settle();
-    assert.equal(statusRows().length, 0, 'completed subagent job clears the root status');
-    assert.equal(rootRow(), null, 'old idle chat collapses again once its subagent finishes');
-
-    jobs = [];
     active = { child: { type: 'running' } };
     sessions = [
-        { id: 'root', parentID: undefined, outcome: 'succeeded', time: { idle: 1, viewed: 1 } },
-        { id: 'child', parentID: 'root', outcome: 'succeeded', time: { idle: 2, viewed: 2 } },
+        { id: 'root', parentID: undefined, location: { directory: '/test' }, outcome: 'succeeded', time: { idle: 1, viewed: 1 } },
+        { id: 'child', parentID: 'root', location: { directory: '/test' }, outcome: 'succeeded', time: { idle: 2, viewed: 2 } },
     ];
     ui.fireServerEvent({ type: 'session.execution.started', serverId: 'wsl', data: { sessionID: 'child' } });
     await ui.settle();
     assert.equal(statusRows().length, 1, 'an active child session marks its root busy');
     assert.match(statusRows()[0].label, /Working/);
-    assert.ok(rootRow());
+    assert.ok(rootRow(), 'root remains visible in its collapsed project while the subagent runs');
 
     active = {};
     ui.fireServerEvent({ type: 'session.execution.succeeded', serverId: 'wsl', data: { sessionID: 'child' } });
     await ui.settle();
     assert.equal(statusRows().length, 0);
+    assert.equal(rootRow(), null);
+
+    jobs = [{ id: 'sh_live', kind: 'shell', shellID: 'sh_live', status: 'running', sessionID: 'root', time: { started: 10 } }];
+    shells = { sh_live: { id: 'sh_live', status: 'running' } };
+    ui.fireServerEvent({ type: 'experimental.job.updated', serverId: 'wsl', data: { info: jobs[0] } });
+    await ui.settle();
+    assert.equal(statusRows().length, 1, 'a live background shell job marks its root busy');
+    assert.match(statusRows()[0].label, /Working/);
+    assert.ok(rootRow());
+
+    shells = {};
+    ui.fireServerEvent({ type: 'experimental.job.updated', serverId: 'wsl', data: { info: jobs[0] } });
+    await ui.settle();
+    assert.equal(statusRows().length, 0, 'a stale job whose shell is gone does not keep the root working');
+    assert.equal(rootRow(), null);
+
+    jobs = [{ id: 'sh_persistent', kind: 'shell', shellID: 'sh_persistent', persistent: true,
+        status: 'running', sessionID: 'root', time: { started: 10 } }];
+    shells = { sh_persistent: { id: 'sh_persistent', status: 'running' } };
+    ui.fireServerEvent({ type: 'experimental.job.updated', serverId: 'wsl', data: { info: jobs[0] } });
+    await ui.settle();
+    assert.equal(statusRows().length, 0, 'persistent shells do not keep the root working');
     assert.equal(rootRow(), null);
 });
 
