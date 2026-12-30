@@ -755,7 +755,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     assert.equal(tail(1).color, 'text-faint');
     assert.equal(tail(0).tabular, true);
     row(0).onHover({ entered: true });
-    assert.equal(tail(0).icon, 'pin');
+    assert.equal(tail(0).icon, 'opencode-projects:pin');
     assert.equal(tail(0).value, undefined);
     row(0).onHover({ entered: false });
     assert.equal(tail(0).value, 'now');
@@ -781,7 +781,7 @@ test('sidebar hierarchy, styles, single-line statuses, drag and server actions',
     }
     row(1).onHover({ entered: true });
     assert.ok(statusWrap(1), 'status remains visible alongside hover pin');
-    assert.equal(row(1).nodes[2].nodes[0].icon, 'pin');
+    assert.equal(row(1).nodes[2].nodes[0].icon, 'opencode-projects:pin');
     assert.equal(row(1).nodes[2].nodes.at(-1).key, statusWrap(1).key, 'status stays at the right edge on hover');
     row(1).onHover({ entered: false });
     header().onPress();
@@ -1076,6 +1076,8 @@ test('global status list shows non-idle chats above servers even when their proj
     assert.equal(ui.render().nodes[1].key, 'status-chat-list');
     assert.equal(ui.render().nodes[2].key, 'tree');
     assert.equal(toggle().expanded, true);
+    assert.equal(values.ordering.statusListOpen, true);
+    assert.ok(findUi(createUi({ values, chats }).render(), node => node.key === 'status-chat-list'));
     const titles = () => list().nodes.map(row => row.nodes[0].nodes[0].value).sort();
     assert.deepEqual(titles(), ['Failed', 'Unread', 'Waiting', 'Working']);
     assert.equal(list().nodes.some(row => findUi(row, node => node.onPointerDown)), false);
@@ -1098,6 +1100,8 @@ test('global status list shows non-idle chats above servers even when their proj
     toggle().onPress();
     assert.equal(list(), null);
     assert.equal(toggle().expanded, false);
+    assert.equal(values.ordering.statusListOpen, false);
+    assert.equal(findUi(createUi({ values, chats }).render(), node => node.key === 'status-chat-list'), null);
 });
 
 test('status navigation reveals a paginated chat and copies native session fields', async () => {
@@ -1106,7 +1110,7 @@ test('status navigation reveals a paginated chat and copies native session field
         status: i === 9 ? 'unread' : 'idle' }));
     const values = { folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl', directory: '/test' }],
         assignments: Object.fromEntries(chats.map(chat => [address(chat), 'a'])),
-        ordering: { smartCollapse: false }, collapsed: { a: true, 'server:wsl': true } };
+        ordering: { smartCollapse: false, chats: 'manual' }, collapsed: { a: true, 'server:wsl': true } };
     const copied = [];
     const ui = createUi({ values, chats, now: 60000 });
     ui.services.System.CopyText = value => copied.push(value);
@@ -1120,7 +1124,18 @@ test('status navigation reveals a paginated chat and copies native session field
     assert.equal(values.collapsed['server:wsl'], false);
     const index = tree.scrollToIndex;
     assert.equal(tree.rowKey(index), 'row/' + JSON.stringify(address(chats[9])));
-    const row = findUi(tree.renderRow(index), node => node.key === 'chat/' + JSON.stringify(address(chats[9])));
+    // Contract 1.22 virtual callbacks run outside the plugin render context.
+    for (let i = 0; i < tree.count; i++) {
+        assert.equal(findUi(tree.renderRow(i), node => node.kind === 'surface'), null,
+            'ui.surface draws only while a plugin renders');
+    }
+    // Native virtual rows are constructed in a separate render callback. No
+    // node handle may be retained or returned again on a subsequent callback.
+    const firstRender = tree.renderRow(index);
+    const secondRender = tree.renderRow(index);
+    assert.notEqual(firstRender, secondRender);
+    assert.notEqual(firstRender.nodes[0], secondRender.nodes[0]);
+    const row = findUi(secondRender, node => node.key === 'chat/' + JSON.stringify(address(chats[9])));
     await row.onContextMenu({ x: 5, y: 5 });
     const copy = ui.menus.at(-1).items.find(item => item.id === 'copy');
     assert.deepEqual(copy.children.map(item => item.title), ['Session ID', 'Project ID', 'Session title']);
@@ -1129,6 +1144,13 @@ test('status navigation reveals a paginated chat and copies native session field
         await summary.onContextMenu({ x: 5, y: 5 });
     }
     assert.deepEqual(copied, ['chat-9', 'native-alpha', 'Chat 9']);
+    const handle = findUi(secondRender, node => node.onDrag);
+    assert.ok(handle, 'manual chat keeps a drag handle inside virtual rows');
+    handle.onDrag({ phase: 'down', dx: 0, dy: 0 });
+    handle.onDrag({ phase: 'move', dx: 0, dy: -9 * 28 - 8 });
+    handle.onDrag({ phase: 'up', dx: 0, dy: -9 * 28 - 8 });
+    const reordered = findUi(ui.render(), node => node.key === 'tree');
+    assert.equal(reordered.rowKey(2), 'row/' + JSON.stringify(address(chats[9])));
 });
 
 test('collapsed projects keep running chats visible and hide idle chats', () => {
@@ -1408,14 +1430,14 @@ test('pinned chats use the standard pin action and never collapse', async () => 
     header().onPress();
     let wrapper = wrappers().find(node => node.nodes[0].nodes[1].nodes[0].value === 'Pinned old');
     assert.ok(wrapper);
-    const pinControl = row => findUi(row, node => node.kind === 'iconButton' && node.icon === 'pin');
+    const pinControl = row => findUi(row, node => node.kind === 'iconButton' && node.icon === 'opencode-projects:pin');
     assert.equal(pinControl(wrapper), null);
     assert.equal(wrapper.nodes[0].nodes.at(-1).nodes[0].key, 'time');
     const tailWidth = wrapper.nodes[0].nodes.at(-1).w;
     wrapper.nodes[0].onHover({ entered: true });
     wrapper = wrappers().find(node => node.nodes[0].nodes[1].nodes[0].value === 'Pinned old');
     assert.ok(pinControl(wrapper));
-    assert.equal(wrapper.nodes[0].nodes.at(-1).nodes[0].icon, 'pin');
+    assert.equal(wrapper.nodes[0].nodes.at(-1).nodes[0].icon, 'opencode-projects:pin');
     assert.equal(wrapper.nodes[0].nodes.at(-1).w, tailWidth);
     ui.setMenu(null);
     await wrapper.nodes[0].onContextMenu({});
@@ -1795,6 +1817,8 @@ test('new projects create or select a real folder before saving, on the owning s
     let exists = false;
     let rejectWrite = false;
     let serial = 0;
+    const shellCommands = [];
+    let shell = null;
     const db = catalog(memory(values), () => 'project-id-' + (++serial));
     const actions = require('../plugin/actions');
     const services = {
@@ -1806,16 +1830,32 @@ test('new projects create or select a real folder before saving, on the owning s
             RequestAsync: async (method, path, body, options) => {
                 requests.push([method, path, body, options]);
                 assert.equal(options.server, 'ssh:remote');
+                if (method === 'POST' && path === '/api/experimental/fs/write') {
+                    // Desktop's Server.RequestAsync sends JSON and strips the
+                    // octet-stream Content-Type, so the host returns HTTP 415.
+                    return { ok: false, status: 415, error: 'Unsupported content-type: application/json' };
+                }
                 if (path === '/api/location') return { ok: true, json: { directory: options.directory || '/home/user/projects',
                     project: { id: 'native-demo', canonical: options.directory === '/home/user/other' ? '/home/user' : options.directory } } };
+                if (method === 'POST' && path === '/api/shell') {
+                    shellCommands.push(body.command);
+                    const id = 'sh_' + shellCommands.length;
+                    shell = { id, status: 'running', command: body.command };
+                    return { ok: true, json: { location: { directory: '/home/user/projects' }, data: shell } };
+                }
+                if (path.startsWith('/api/shell/')) {
+                    if (method === 'DELETE') return { ok: true };
+                    const exit = rejectWrite ? 1 : 0;
+                    if (exit === 0) exists = true;
+                    return { ok: true, json: { location: { directory: '/home/user/projects' },
+                        data: { ...shell, status: 'exited', exit } } };
+                }
                 if (method === 'GET') {
                     if (decodeURIComponent(path).endsWith('/home/user/projects')) return { ok: true, json: { data: [{ path: 'projects/Existing/', type: 'directory' }] } };
                     if (!exists) throw new Error('GET ' + path + ': Directory not found: /home/user/projects/Demo: http status: 404');
                     return { ok: true, status: 200 };
                 }
-                if (rejectWrite) return { ok: false, status: 403 };
-                exists = true;
-                return { ok: true };
+                return { ok: false, status: 500 };
             },
         },
     };
@@ -1832,16 +1872,18 @@ test('new projects create or select a real folder before saving, on the owning s
     rejectWrite = false;
     await menu.create('ssh:remote');
     assert.deepEqual(values.folders, [{ id: 'project-id-1', name: 'Demo', serverId: 'ssh:remote', directory: '/home/user/projects/Demo', nativeId: 'native-demo' }]);
-    assert.deepEqual(requests.at(-3), ['POST', '/api/experimental/fs/write?path=%2Fhome%2Fuser%2Fprojects%2FDemo%2F.gitkeep', '',
-        { server: 'ssh:remote', headers: { 'Content-Type': 'application/octet-stream' } }]);
+    assert.deepEqual(shellCommands, ["mkdir -p -- '/home/user/projects/Demo'", "mkdir -p -- '/home/user/projects/Demo'"]);
+    assert.equal(requests.some(request => request[1] === '/api/experimental/fs/write'), false,
+        'folder creation never uses the binary fs.write route through JSON Server.RequestAsync');
     assert.deepEqual(requests.at(-1), ['GET', '/api/location', undefined, { server: 'ssh:remote', directory: '/home/user/projects/Demo' }]);
-    const writeCount = requests.filter(request => request[0] === 'POST').length;
+    assert.equal(requests.filter(request => request[0] === 'DELETE' && request[1].startsWith('/api/shell/')).length, 2);
+    const shellCount = shellCommands.length;
     selection = 'path';
     answer = '/home/user/other';
     await menu.create('ssh:remote');
     assert.equal(values.folders.at(-1).directory, '/home/user/other');
     assert.equal(values.folders.at(-1).nativeId, null, 'nested folders do not claim their enclosing repository ID');
-    assert.equal(requests.filter(request => request[0] === 'POST').length, writeCount);
+    assert.equal(shellCommands.length, shellCount);
 });
 
 test('folder chooser uses the native local picker and browses remote directories before saving', async () => {

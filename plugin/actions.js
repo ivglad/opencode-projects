@@ -162,15 +162,59 @@ module.exports = function actions(ctx, data, text, transferred) {
         }
     }
 
-    // The remote filesystem API creates missing parents when writing a file.
+    function shellQuote(value) {
+        return "'" + String(value).replace(/'/g, "'\\''") + "'";
+    }
+
+    function directoryCommand(directory) {
+        if (!windowsPath(directory)) return 'mkdir -p -- ' + shellQuote(directory);
+        const escaped = String(directory).replace(/'/g, "''");
+        return 'powershell -NoProfile -NonInteractive -Command "New-Item -ItemType Directory -Force -LiteralPath \'' +
+            escaped + '\' | Out-Null"';
+    }
+
+    // Server.RequestAsync always sends JSON and strips Content-Type on POST,
+    // so binary /api/experimental/fs/write is unavailable to plugins. The shell
+    // route accepts JSON and creates the missing folder on the owning server.
+    async function createDirectoryWithShell(directory, server) {
+        const started = await api.RequestAsync('POST', '/api/shell', { command: directoryCommand(directory) }, { server });
+        if (!started?.ok) throw new Error(started?.error || text('directoryCreateFailed'));
+        const info = started.json?.data || started.json;
+        if (!info?.id) throw new Error(text('directoryCreateFailed'));
+        const path = '/api/shell/' + api.EncodeUri(info.id);
+        let status = info;
+        const deadline = Date.now() + 10000;
+        try {
+            while (status.status === 'running' && Date.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, 40));
+                const reply = await api.RequestAsync('GET', path, undefined, { server });
+                if (!reply?.ok) throw new Error(reply?.error || text('directoryCreateFailed'));
+                status = reply.json?.data || reply.json || status;
+            }
+            return status.status === 'exited' && status.exit === 0;
+        } finally {
+            try { await api.RequestAsync('DELETE', path, undefined, { server }); } catch (_) { /* Best-effort cleanup. */ }
+        }
+    }
+
+    async function createDirectory(directory, server) {
+        if (windowsPath(directory) && server === 'local') {
+            const workspace = ctx.GetService('Workspace');
+            if (typeof workspace?.CreateDirAsync === 'function') {
+                const result = await workspace.CreateDirAsync(directory, { recursive: true });
+                if (result?.ok) return true;
+            }
+        }
+        return createDirectoryWithShell(directory, server);
+    }
+
     async function prepareDirectory(directory, server) {
         const existing = await listDirectory(directory, server);
         if (!existing?.ok) {
             if (existing?.status !== 404) throw new Error(existing?.error || text('directoryCreateFailed'));
-            const marker = childDirectory(directory, '.gitkeep');
-            const created = await api.RequestAsync('POST', '/api/experimental/fs/write?path=' + api.EncodeUri(marker), '',
-                { server, headers: { 'Content-Type': 'application/octet-stream' } });
-            if (!created?.ok || !(await listDirectory(directory, server))?.ok) throw new Error(created?.error || text('directoryCreateFailed'));
+            if (!await createDirectory(directory, server) || !(await listDirectory(directory, server))?.ok) {
+                throw new Error(text('directoryCreateFailed'));
+            }
         }
         const reply = await api.RequestAsync('GET', '/api/location', undefined, { server, directory });
         const location = reply?.json;

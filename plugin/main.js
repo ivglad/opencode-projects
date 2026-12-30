@@ -96,7 +96,6 @@ module.exports = desktop.defineWindow(ctx => {
         }
     }
     let minimized = false;
-    let statusListOpen = false;
     let settingsMenuOpen = false;
     let projectSettingsAnchor = null;
     let hoveredProjectActions = null;
@@ -387,6 +386,7 @@ module.exports = desktop.defineWindow(ctx => {
             };
         }
         const { servers, order } = snapshot;
+        const { statusListOpen } = order;
         const collapsedCache = new Map();
         const statusRows = statusListOpen ? snapshot.statusRows : [];
         const statusListHeight = statusListOpen ? Math.min(pageSize, Math.max(1, statusRows.length)) * statusRowHeight : 0;
@@ -428,7 +428,7 @@ module.exports = desktop.defineWindow(ctx => {
                 pressed: statusListOpen && !minimized, expanded: statusListOpen && !minimized,
                 label: text('statusChats'), help: text('statusChats'),
                 onPress: bind(() => {
-                    statusListOpen = minimized || !statusListOpen;
+                    data.setStatusListOpen(minimized || !statusListOpen);
                     minimized = false;
                     menuSignal.Fire();
                 }) }),
@@ -660,6 +660,22 @@ module.exports = desktop.defineWindow(ctx => {
             if (dragging && dragging.preview) updateDragTarget(dragging.point);
         }
 
+        function dragHandle(props) {
+            if (!navigableTree) return ui.surface(props);
+            // Virtual rows run outside the plugin render context required by
+            // ui.surface. A frame supports native drag gestures in that context.
+            const { onPointerDown, onPointerMove, onPointerUp, ...layoutProps } = props;
+            return ui.frame(Object.assign(layoutProps, {
+                onDrag: bind(event => {
+                    const point = { x: 12 + (event.dx || 0), y: rowHeight / 2 + (event.dy || 0),
+                        button: 'left', cancelled: event.cancelled };
+                    if (event.phase === 'down') onPointerDown(point);
+                    else if (event.phase === 'move') onPointerMove(point);
+                    else if (event.phase === 'up') onPointerUp(point);
+                }),
+            }));
+        }
+
         function handle(group, entry, name, content) {
             const folder = !entry;
             const source = folder ? 'folder:' + group.project.id : 'chat:' + entry.key;
@@ -680,7 +696,7 @@ module.exports = desktop.defineWindow(ctx => {
                 dragging.point = point;
                 updateDragTarget(point);
             }
-            const pointer = ui.surface({ key: 'pointer/' + key, label: name, w: 24, h: rowHeight,
+            const pointer = dragHandle({ key: 'pointer/' + key, label: name, w: 24, h: rowHeight,
                 pin: { left: 0, top: 0 },
                 onPointerDown: bind(event => {
                     if (event.button !== 'left') return;
@@ -732,7 +748,7 @@ module.exports = desktop.defineWindow(ctx => {
                 dragging.point = point;
                 updateDragTarget(point);
             }
-            const pointer = ui.surface({ key: 'pointer/server/' + node.key, label: node.name,
+            const pointer = dragHandle({ key: 'pointer/server/' + node.key, label: node.name,
                 w: 24, h: rowHeight, pin: { left: 0, top: 0 },
                 onPointerDown: bind(event => {
                     if (event.button !== 'left') return;
@@ -780,7 +796,7 @@ module.exports = desktop.defineWindow(ctx => {
                 key: 'title', help: label, color: titleColor,
             }))];
             if (entry.pinned) {
-                parts.push(ui.icon('pin', { key: 'pinned/' + id, size: 12, color: 'text-faint',
+                parts.push(ui.icon('opencode-projects:pin', { key: 'pinned/' + id, size: 12, color: 'text-faint',
                     opacity: hovered ? 0 : 1, help: text('pinned') }));
             }
             const trailing = [];
@@ -803,7 +819,7 @@ module.exports = desktop.defineWindow(ctx => {
             const source = dragging && dragging.source === 'chat:' + entry.key;
             const pinLabel = text(entry.pinned ? 'unpin' : 'pin');
             if (hovered) {
-                trailing.unshift(ui.iconButton({ key: 'pin-button/' + id, icon: 'pin', variant: 'ghost-muted', size: 'small',
+                trailing.unshift(ui.iconButton({ key: 'pin-button/' + id, icon: 'opencode-projects:pin', variant: 'ghost-muted', size: 'small',
                     radius: 4, pressed: !!entry.pinned, label: pinLabel, help: pinLabel,
                     onPress: bind(() => data.togglePin(entry.key)) }));
             }
@@ -857,7 +873,7 @@ module.exports = desktop.defineWindow(ctx => {
             ]);
         }
 
-        function section(group, appendRow) {
+        function projectHeader(group) {
             const { project, rows, closed } = group;
             const id = project.id;
             const visible = closed ? collapsedRows(group) : null;
@@ -913,41 +929,39 @@ module.exports = desktop.defineWindow(ctx => {
                         label: newLabel, help: newLabel, onPress: bind(() => menu.newChat(group)) }),
                 ]));
             }
-            const contents = [destination(id, null, [ui.frame(props, controls)])];
-            const rowKeys = ['header/' + groupKey(group)];
-            const appendChat = item => {
-                contents.push(chatLine(item, group));
-                rowKeys.push('row/' + JSON.stringify(item.key));
-            };
-            if (closed) {
-                for (const item of visible) appendChat(item);
-            } else {
-                if (!rows.length) {
-                    rowKeys.push('empty/' + groupKey(group));
-                    contents.push(ui.text(text('empty'), { key: 'empty/' + groupKey(group), pl: 32, size: 12,
-                        color: 'text-muted', h: rowHeight, py: 4 }));
-                }
-                const shown = shownCount(group);
-                for (let i = 0; i < shown; i++) appendChat(rows[i]);
-                if (shown < rows.length) {
-                    rowKeys.push('more/' + groupKey(group));
+            return destination(id, null, [ui.frame(props, controls)]);
+        }
+
+        function section(group, appendRow) {
+            const { project, rows, closed } = group;
+            const contents = [];
+            const add = (key, build) => contents.push({ key, build });
+            add('header/' + groupKey(group), () => projectHeader(group));
+            const visible = closed ? collapsedRows(group) : rows.slice(0, shownCount(group));
+            if (!closed && !rows.length) {
+                add('empty/' + groupKey(group), () => ui.text(text('empty'), {
+                    key: 'empty/' + groupKey(group), pl: 32, size: 12, color: 'text-muted', h: rowHeight, py: 4,
+                }));
+            }
+            for (const item of visible) add('row/' + JSON.stringify(item.key), () => chatLine(item, group));
+            if (!closed && visible.length < rows.length) {
+                add('more/' + groupKey(group), () => {
                     const label = text('loadMore');
-                    contents.push(ui.frame(Object.assign({}, button, {
+                    return ui.frame(Object.assign({}, button, {
                         key: 'more/' + groupKey(group), role: 'button', label, px: 0, pl: 32, pr: 8, gap: 6,
                         onPress: bind(() => {
                             loaded[group.scope] = Math.min(rows.length, (loaded[group.scope] || pageSize) + pageSize);
                             redraw();
                         }),
-                    }), [
-                        ui.text(label, { key: 'more-label/' + groupKey(group), size: 12, weight: 440, lineHeight: 16, color: 'text-muted' }),
-                    ]));
-                }
+                    }), [ui.text(label, { key: 'more-label/' + groupKey(group), size: 12, weight: 440, lineHeight: 16, color: 'text-muted' })]);
+                });
             }
             if (appendRow) {
-                contents.forEach((node, i) => appendRow(node, rowKeys[i], i === contents.length - 1));
+                contents.forEach(({ key, build }, i) => appendRow(build, key, i === contents.length - 1));
                 return;
             }
-            return ui.col({ key: 'group/' + groupKey(group), w: 'full', offset: { x: 0, y: offsets[id] || 0 } }, contents);
+            return ui.col({ key: 'group/' + groupKey(group), w: 'full', offset: { x: 0, y: offsets[project.id] || 0 } },
+                contents.map(item => item.build()));
         }
 
         function serverHeader(node) {
@@ -993,16 +1007,16 @@ module.exports = desktop.defineWindow(ctx => {
                 // The native virtual list exposes scrollToIndex. Preserve the
                 // visible row heights and spacing used for drag hit testing.
                 const flat = [];
-                function append(node, key, offset, opacity, spacing = 0) {
-                    flat.push({ key, node: ui.frame({ key: 'virtual/' + key, w: 'full', h: rowHeight + spacing,
-                        offset: { x: 0, y: offset }, opacity }, [node]) });
+                function append(build, key, offset, opacity, spacing = 0) {
+                    flat.push({ key, build: () => ui.frame({ key: 'virtual/' + key, w: 'full', h: rowHeight + spacing,
+                        offset: { x: 0, y: offset }, opacity }, [build()]) });
                 }
                 servers.forEach((server, serverIndex) => {
                     const serverOffset = offsets['server:' + server.key] || 0;
                     const opacity = dragging?.server && dragging.id === server.key ? 0.18 : 1;
                     const groups = server.closed ? [] : server.projects;
                     const trailing = serverIndex < servers.length - 1 ? serverGap : 0;
-                    append(serverHeader(server), 'server-row/' + server.key, serverOffset, opacity, groups.length ? 0 : trailing);
+                    append(() => serverHeader(server), 'server-row/' + server.key, serverOffset, opacity, groups.length ? 0 : trailing);
                     groups.forEach((group, groupIndex) => {
                         section(group, (row, key, last) => {
                             const spacing = last ? (groupIndex < groups.length - 1 ? gap : trailing) : 0;
@@ -1014,7 +1028,7 @@ module.exports = desktop.defineWindow(ctx => {
                 children.push(ui.virtualList({ key: 'tree', w: 'full', h: Math.min(height, treeMaxHeight), maxH: treeMaxHeight,
                     count: flat.length, estimatedRowHeight: rowHeight,
                     version: [version, motion.Version(), menuSignal.Version(), spinSignal.Version(), timeSignal.Version()].join('/'),
-                    rowKey: i => flat[i].key, renderRow: i => flat[i].node, scrollToIndex: index < 0 ? undefined : index,
+                    rowKey: i => flat[i].key, renderRow: i => flat[i].build(), scrollToIndex: index < 0 ? undefined : index,
                     onScroll: bind(scrollTree), onVisibleRows: bind(event => {
                         if (revealChat != null && index >= event.first && index <= event.last) {
                             revealChat = null;

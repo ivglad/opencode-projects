@@ -298,6 +298,7 @@ function catalog(store, uuid) {
             modes: Object.assign({}, value.modes),
             lists: Object.assign({}, value.lists),
             smartCollapse: value.smartCollapse !== false,
+            statusListOpen: value.statusListOpen === true,
             smartExpanded: Object.assign({}, value.smartExpanded),
             smartCollapsedServers: Object.assign({}, value.smartCollapsedServers),
             projectRecentHours: Object.fromEntries(Object.entries(value.projectRecentHours || {})
@@ -672,6 +673,13 @@ function catalog(store, uuid) {
         ordering.Set(order);
     }
 
+    function setStatusListOpen(enabled) {
+        const order = settings();
+        if (order.statusListOpen === enabled) return;
+        order.statusListOpen = enabled;
+        ordering.Set(order);
+    }
+
     function setRecentHours(hours, scope) {
         const next = Number(hours);
         const order = settings();
@@ -846,6 +854,7 @@ function catalog(store, uuid) {
         toggleServer,
         openServer,
         setSmartCollapse,
+        setStatusListOpen,
         setRecentHours,
         togglePin,
         isPinned: key => !!(pinnedStore.Get() || {})[key],
