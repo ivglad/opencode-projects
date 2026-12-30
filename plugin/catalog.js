@@ -106,7 +106,7 @@ function ownerOf(folder, links) {
 
 // Build the sidebar hierarchy: servers -> projects -> chats, plus a hidden-unless-used
 // Unassigned group at the bottom of each server.
-function sections(projects, links, collapsed, chats, current, inboxTitle, order, marks, listedServers, activityMap, pins) {
+function sections(projects, links, collapsed, chats, current, inboxTitle, order, marks, listedServers, activityMap, pins, runningMap) {
     const servers = [];
     const serverMap = Object.create(null);
     const smart = order.smartCollapse === true;
@@ -200,7 +200,13 @@ function sections(projects, links, collapsed, chats, current, inboxTitle, order,
         const target = group.serverKey === server.key ? group : ensureInbox(server);
         const isSelected = selected === key;
         const mark = isSelected ? 'read' : marks && marks[key];
-        const signal = activity(chat, mark);
+        let signal = activity(chat, mark);
+        // A root session can report idle after its main turn ends while a subagent
+        // or background job is still working inside it. Keep it visibly busy.
+        if (runningMap && runningMap[key] === true &&
+            signal !== 'waiting-question' && signal !== 'waiting-permission') {
+            signal = 'busy';
+        }
         if (priority[signal] > priority[target.signal]) target.signal = signal;
         const override = activityMap && Object.prototype.hasOwnProperty.call(activityMap, key) ? activityMap[key] : null;
         const row = { chat, key, signal, unread: !isSelected && mark === 'unread', active: isSelected,
@@ -864,9 +870,9 @@ function catalog(store, uuid) {
         moveServer,
         settings,
         drop,
-        read: (chats, current, title, marks, servers, activityMap) =>
+        read: (chats, current, title, marks, servers, activityMap, runningMap) =>
             sections(all(), links(), closed.Get() || {}, chats, current, title, settings(), marks, servers,
-                activityMap, pinnedStore.Get() || {}),
+                activityMap, pinnedStore.Get() || {}, runningMap),
         watch: callback => {
             for (const value of [projects, membership, closed, ordering, pinnedStore]) value.Changed.Connect(callback);
         },

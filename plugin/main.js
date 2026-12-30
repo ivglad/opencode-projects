@@ -111,6 +111,7 @@ module.exports = desktop.defineWindow(ctx => {
     let snapshot = null;
     let marks = Object.create(null);
     let activity = Object.create(null);
+    let runningRoots = Object.create(null);
     let marksTimer = null;
     const marksGeneration = new Map();
     const lastBusy = new Map();
@@ -195,20 +196,34 @@ module.exports = desktop.defineWindow(ctx => {
         const hostPart = normalize(server);
         const generation = (marksGeneration.get(hostPart) || 0) + 1;
         marksGeneration.set(hostPart, generation);
-        const answer = await api.RequestAsync('GET', '/api/session?archived=false&limit=1000',
-            undefined, { server, timeout: 30 }).catch(() => null);
+        const get = path => Promise.resolve()
+            .then(() => api.RequestAsync('GET', path, undefined, { server, timeout: 30 }))
+            .catch(() => null);
+        const [answer, activeAnswer, jobAnswer] = await Promise.all([
+            get('/api/session?archived=false&limit=1000'),
+            get('/api/session/active'),
+            get('/api/experimental/job?status=running'),
+        ]);
         if (generation !== marksGeneration.get(hostPart) || !answer?.ok || !Array.isArray(answer.json?.data)) return;
         const next = Object.create(null);
         const nextActivity = Object.create(null);
+        const nextRunning = Object.create(null);
         for (const key of Object.keys(marks)) {
             if (!key.startsWith(hostPart + '\0')) next[key] = marks[key];
         }
         for (const key of Object.keys(activity)) {
             if (!key.startsWith(hostPart + '\0')) nextActivity[key] = activity[key];
         }
+        for (const key of Object.keys(runningRoots)) {
+            if (!key.startsWith(hostPart + '\0')) nextRunning[key] = runningRoots[key];
+        }
+        const parents = Object.create(null);
         for (const session of answer.json.data) {
-            const time = session && session.time;
-            if (!session || !session.id || !time) continue;
+            if (!session || !session.id) continue;
+            const parent = session.parentID || session.parentId || session.parent;
+            if (typeof parent === 'string' && parent) parents[session.id] = parent;
+            const time = session.time;
+            if (!time) continue;
             const key = hostPart + '\0' + session.id;
             const stamp = time.idle != null ? time.idle : time.updated != null ? time.updated : time.created;
             if (typeof stamp === 'number' && stamp > 0) nextActivity[key] = stamp;
@@ -219,11 +234,38 @@ module.exports = desktop.defineWindow(ctx => {
                 ? unread ? 'error' : 'read'
                 : unread ? 'unread' : 'read';
         }
+        function rootOf(id) {
+            let current = id;
+            for (let depth = 0; depth < 64; depth++) {
+                const parent = parents[current];
+                if (!parent || parent === current) break;
+                current = parent;
+            }
+            return current;
+        }
+        function markRunning(id) {
+            if (typeof id !== 'string' || !id) return;
+            nextRunning[hostPart + '\0' + rootOf(id)] = true;
+        }
+        const active = activeAnswer?.ok ? activeAnswer.json?.data : null;
+        if (active && typeof active === 'object' && !Array.isArray(active)) {
+            for (const id of Object.keys(active)) markRunning(id);
+        }
+        const jobs = jobAnswer?.ok && Array.isArray(jobAnswer.json?.data) ? jobAnswer.json.data : [];
+        for (const job of jobs) {
+            if (!job || job.status !== 'running') continue;
+            const kind = job.kind || job.type;
+            if (kind === 'shell' && job.persistent === true) continue;
+            if (kind !== 'subagent' && kind !== 'codemode' && kind !== 'shell') continue;
+            markRunning(job.sessionID || job.sessionId);
+            if (kind === 'subagent') markRunning(job.childSessionID || job.childSessionId);
+        }
         const signature = map => Object.keys(map).sort().map(key => key + '=' + map[key]).join('\n');
-        const before = signature(marks) + '\n#' + signature(activity);
-        const after = signature(next) + '\n#' + signature(nextActivity);
+        const before = signature(marks) + '\n#' + signature(activity) + '\n#' + signature(runningRoots);
+        const after = signature(next) + '\n#' + signature(nextActivity) + '\n#' + signature(nextRunning);
         marks = next;
         activity = nextActivity;
+        runningRoots = nextRunning;
         if (before !== after) redraw();
     }
 
@@ -326,8 +368,8 @@ module.exports = desktop.defineWindow(ctx => {
         }
     });
     if (typeof api.OnEvent === 'function') {
-        const events = ['session.idle', 'session.viewed', 'session.execution.succeeded',
-            'session.execution.failed', 'session.execution.interrupted', 'session.status'];
+        const events = ['session.idle', 'session.viewed', 'session.execution.started', 'session.execution.succeeded',
+            'session.execution.failed', 'session.execution.interrupted', 'session.status', 'experimental.job.updated'];
         for (const type of events) {
             api.OnEvent(type, { server: '*' }).Connect(event => {
                 if (!event || event.type !== type) return;
@@ -376,7 +418,7 @@ module.exports = desktop.defineWindow(ctx => {
             for (const key of pendingImports.keys()) if (keys.has(key)) pendingImports.delete(key);
             for (const key of archivedSources) if (!keys.has(key)) archivedSources.delete(key);
             const chats = known.filter(chat => !archivedSources.has(address(chat))).concat([...pendingImports.values()]);
-            const treeServers = data.read(chats, sessions.Routed(), text('inbox'), marks, serverList, activity);
+            const treeServers = data.read(chats, sessions.Routed(), text('inbox'), marks, serverList, activity, runningRoots);
             snapshot = {
                 version,
                 servers: treeServers,
@@ -389,7 +431,7 @@ module.exports = desktop.defineWindow(ctx => {
         const { statusListOpen } = order;
         const collapsedCache = new Map();
         const statusRows = statusListOpen ? snapshot.statusRows : [];
-        const statusListHeight = statusListOpen ? Math.min(pageSize, Math.max(1, statusRows.length)) * statusRowHeight : 0;
+        const statusListHeight = statusRows.length ? Math.min(pageSize, statusRows.length) * statusRowHeight : 0;
         const treeMaxHeight = maxHeight - rowHeight - statusListHeight;
 
         let busyVisible = statusRows.some(({ row }) => row.signal === 'busy');
@@ -991,11 +1033,9 @@ module.exports = desktop.defineWindow(ctx => {
         }
 
         const children = [heading];
-        if (statusListOpen) {
+        if (statusRows.length) {
             children.push(ui.col({ key: 'status-chat-list', w: 'full', h: statusListHeight, maxH: statusListHeight,
-                scrollY: true, shrink: false }, statusRows.length
-                ? statusRows.map(statusLine)
-                : [ui.text(text('statusChatsEmpty'), { pl: 8, size: 12, color: 'text-muted', h: rowHeight })]));
+                scrollY: true, shrink: false }, statusRows.map(statusLine)));
         }
         if (!servers.length) {
             children.push(ui.col({ key: 'tree', scrollY: true, gap: serverGap, maxH: treeMaxHeight, minH: 0, w: 'full',

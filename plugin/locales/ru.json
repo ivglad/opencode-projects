@@ -1,7 +1,6 @@
 {
   "nav.projects": "Проекты",
   "nav.statusChats": "Чаты со статусом",
-  "nav.statusChatsEmpty": "Нет чатов со статусом",
   "nav.newChat": "Новый чат",
   "nav.directory": "Рабочий каталог",
   "nav.directoryDefaultFailed": "Не удалось определить рабочий каталог выбранного сервера по умолчанию",

@@ -1104,6 +1104,33 @@ test('global status list shows non-idle chats above servers even when their proj
     assert.equal(findUi(createUi({ values, chats }).render(), node => node.key === 'status-chat-list'), null);
 });
 
+test('enabled status list hides when no chats have status and returns when one appears', async () => {
+    const chat = { id: 'idle', title: 'Idle', serverId: 'wsl', directory: '/test', updated: 100, status: 'idle' };
+    const values = { folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl' }], assignments: {},
+        ordering: { smartCollapse: true, statusListOpen: true } };
+    const ui = createUi({ now: 1000, values, chats: [chat], servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }] });
+    const root = () => ui.render();
+    const list = () => findUi(root(), node => node.key === 'status-chat-list');
+    const toggle = () => findUi(root(), node => node.key === 'status-chats');
+    await ui.advance(0);
+    await ui.settle();
+    assert.equal(toggle().pressed, true, 'enabled option stays enabled');
+    assert.equal(toggle().expanded, true);
+    assert.equal(list(), null, 'empty status list takes no space');
+    assert.equal(root().nodes[1].key, 'tree', 'projects follow the header directly');
+    chat.status = 'busy';
+    chat.busy = true;
+    ui.fireSessions(chat);
+    assert.ok(list(), 'list appears as soon as a chat has status');
+    assert.equal(root().nodes[1].key, 'status-chat-list');
+    chat.busy = false;
+    chat.status = 'idle';
+    ui.fireSessions(chat);
+    assert.equal(list(), null, 'list hides again when no chats have status');
+    assert.equal(toggle().pressed, true);
+    assert.equal(values.ordering.statusListOpen, true);
+});
+
 test('status navigation reveals a paginated chat and copies native session fields', async () => {
     const chats = Array.from({ length: 10 }, (_, i) => ({ id: 'chat-' + i, title: 'Chat ' + i,
         projectId: 'native-alpha', serverId: 'wsl', directory: '/test', updated: 100 - i,
@@ -1605,6 +1632,66 @@ test('marks refresh paints unread, clears viewed errors, and clears routed chats
     await ui.advance(200);
     await ui.settle();
     assert.ok(apiCalls > before);
+});
+
+test('running subagent jobs and active children keep their root chat visible', async () => {
+    const old = 1_000_000_000_000;
+    const chat = { id: 'root', title: 'Orchestrator', serverId: 'wsl', directory: '/test', updated: 1, status: 'idle', busy: false };
+    const values = {
+        folders: [{ id: 'a', name: 'Alpha', serverId: 'wsl', directory: '/test' }],
+        assignments: { [address(chat)]: 'a' },
+        ordering: { smartCollapse: true, statusListOpen: true },
+        collapsed: {},
+    };
+    let active = {};
+    let jobs = [{ id: 'job-1', kind: 'subagent', status: 'running', sessionID: 'root',
+        childSessionID: 'child', agent: 'general', description: 'Deep review', time: { started: 10 } }];
+    let sessions = [{ id: 'root', outcome: 'succeeded', time: { idle: 1, viewed: 1 } }];
+    const ui = createUi({
+        now: old, values, chats: [chat], servers: [{ key: 'wsl', name: 'Ubuntu-24.04' }],
+        serverRequest: async (method, path) => {
+            if (path === '/api/session/active') return { ok: true, json: { data: active } };
+            if (path === '/api/experimental/job?status=running') return { ok: true, json: { data: jobs } };
+            if (path.startsWith('/api/session?')) return { ok: true, json: { data: sessions } };
+            return { ok: true };
+        },
+    });
+    const rootRow = () => findUi(ui.render(), node =>
+        node.key === 'row/' + JSON.stringify(address(chat)));
+    const statusRows = () => {
+        const list = findUi(ui.render(), node => node.key === 'status-chat-list');
+        return list ? list.nodes.filter(node => node.key && node.key.startsWith('chat/summary/')) : [];
+    };
+    await ui.advance(0);
+    await ui.settle();
+    assert.equal(statusRows().length, 1, 'running subagent job keeps root in status list');
+    assert.match(statusRows()[0].label, /Working/);
+    assert.ok(rootRow(), 'root remains visible in its collapsed project while the subagent runs');
+
+    jobs = [{ id: 'job-1', kind: 'subagent', status: 'completed', sessionID: 'root',
+        childSessionID: 'child', agent: 'general', description: 'Deep review', time: { started: 10, completed: 20 } }];
+    ui.fireServerEvent({ type: 'experimental.job.updated', serverId: 'wsl', data: { info: jobs[0] } });
+    await ui.settle();
+    assert.equal(statusRows().length, 0, 'completed subagent job clears the root status');
+    assert.equal(rootRow(), null, 'old idle chat collapses again once its subagent finishes');
+
+    jobs = [];
+    active = { child: { type: 'running' } };
+    sessions = [
+        { id: 'root', parentID: undefined, outcome: 'succeeded', time: { idle: 1, viewed: 1 } },
+        { id: 'child', parentID: 'root', outcome: 'succeeded', time: { idle: 2, viewed: 2 } },
+    ];
+    ui.fireServerEvent({ type: 'session.execution.started', serverId: 'wsl', data: { sessionID: 'child' } });
+    await ui.settle();
+    assert.equal(statusRows().length, 1, 'an active child session marks its root busy');
+    assert.match(statusRows()[0].label, /Working/);
+    assert.ok(rootRow());
+
+    active = {};
+    ui.fireServerEvent({ type: 'session.execution.succeeded', serverId: 'wsl', data: { sessionID: 'child' } });
+    await ui.settle();
+    assert.equal(statusRows().length, 0);
+    assert.equal(rootRow(), null);
 });
 
 test('plugin manifest targets contract 1.22', () => {
